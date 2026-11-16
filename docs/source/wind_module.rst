@@ -1,4 +1,4 @@
-﻿.. _wind_module:
+.. _wind_module:
 
 Wind module
 ===========

@@ -54,7 +54,7 @@ def format_all(
     df_ts_hor: pd.DataFrame,
     df_ts_cl: Optional[pd.DataFrame],
 ) -> None:
-    # Wind speed (per stage, wind_group â€” reference height is terrain-specific)
+    # Wind speed (per stage, wind_group — reference height is terrain-specific)
     for (s, w), wind_speed in energy_system.wind_data._speed.items():
         wind_speed_unit = LengthUnit.M / TimeUnit.S
         if wind_speed.has_values:
