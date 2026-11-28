@@ -71,7 +71,7 @@ def fingerprint(case: str, code: str) -> str:
     root = CASE_DIRS.get(case, os.path.join(INV, "models", case))
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if d != "results")
-        for name in sorted(filenames):
+        for name in sorted(f for f in filenames if not f.endswith(".log")):
             path = os.path.join(dirpath, name)
             h.update(os.path.relpath(path, root).replace(os.sep, "/").encode())
             with open(path, "rb") as f:
@@ -86,8 +86,9 @@ def run(case: str, variant: str, mode: str, target: int = 0, force: bool = False
     fingerprint no longer matches, a warning is issued (pass force=True to rerun).
     Results without a fingerprint (older runs) are accepted as they are.
     """
-    code = "M2" if variant in ("M0", "M3", "M4") else variant
-    method = variant if variant in ("M3", "M4") else "tsam"
+    custom = variant in ("M3", "M4") or variant.startswith("M2p")
+    code = "M2" if custom or variant == "M0" else variant
+    method = variant if custom else "tsam"
     out = os.path.join(RESULTS, "runs", f"{case}_{variant}_{mode}_{target}.json")
     fp = fingerprint(case, code)
     if force or not os.path.isfile(out):

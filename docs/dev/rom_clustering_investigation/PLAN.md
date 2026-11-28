@@ -89,7 +89,9 @@ Order: E0 → E1 → E2 → E3 first (cheap, highest expected impact, needed by 
 | E1 | done | `E1_convergence` |
 | E1b – design regret (added) | done on `pv_bat` | `E1b_design_regret` |
 | E1c – backup-price sensitivity of regret (added) | done on `pv_bat_bak1` | in `REPORT.md` |
-| E2, E3, E5, E6, E8 | not started | |
+| E2p – near-peak clusters on top of M2 (part of E2) | done on `pv_bat`, `pv_bat_bak1` | in `REPORT.md` |
+| E8 – robustness (other seeds, sharp cold snap) | done for M1, M2, M2p8 | in `REPORT.md` |
+| E2 (rest), E3, E5, E6 | not started; E3/E6 dropped (error is storage-driven, not profile-driven) | |
 | E4 | done (M3 without extreme days, M4 up to 3 h blocks) | `E4_alternative_methods` |
 | E7 | done as a storage ablation (`*_nostor` models) | `E7_storage_coupling` |
 

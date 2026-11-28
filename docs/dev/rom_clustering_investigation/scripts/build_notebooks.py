@@ -565,8 +565,8 @@ def e1b():
             "- **Caveat — `M2` does not have lower regret than `M1` at moderate `K`:**\n"
             "  - At `K=96–384`, `M1` regret is `0.07–0.35 %` vs. `0.69–1.25 %` for `M2`; `M2` is better only at `K=48` and `K ≥ 768`.\n"
             "  - The gap comes almost entirely from emergency heat priced at `5.0 CHF/kWh`, so the `M1`/`M2` ranking depends on that penalty. With backup heat at `1.0 CHF/kWh` (E1c, model `pv_bat_bak1`; same `M0` optimum), `M2` regret drops to `0.11–0.22 %` at `K=96–384` vs. `0.03–0.12 %` for `M1`, so the two are close.\n"
-            "  - The case for `M2` (#57) is correctness (exact totals, peaks kept in all stages, no crashes), not better sizing. Protecting the *duration* of peaks (near-peak hours or extreme days), not only the single peak hour, is the likely fix for the `M2` shortfall.\n"
-            "  - All sizing results come from one synthetic model (`pv_bat`, seed 42)."
+            "  - The case for `M2` (#57) is correctness (exact totals, peaks kept in all stages, no crashes), not better sizing. A simple near-peak cluster (E2p in `REPORT.md`) helps at `K=96–192` but hurts at larger `K`, so it is not a reliable fix.\n"
+            "  - The same picture holds on two other noise seeds and a sharp 1-day cold snap (E8 in `REPORT.md`)."
         ),
     ]
     return cells

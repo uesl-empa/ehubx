@@ -1,6 +1,6 @@
 """Pre-compute (cache) the runs of an experiment in parallel.
 
-usage: run_batch.py <E0|E1|E1b|E1c|E7|E4|all|new|extra> [workers]
+usage: run_batch.py <E0|E1|E1b|E1c|E2p|E7|E4|E8|all|new|extra> [workers]
 
 The notebooks call romlab.run() for the same runs and then only read the cache.
 """
@@ -70,12 +70,29 @@ def jobs(exp: str):
         j.append(("pv_bat", "M4", "regret", 2920))
         j.append(("demo", "M4", "rom", 2920))
         j.append(("swissx", "M4", "cluster", 2920))
+    if exp in ("E2p", "all"):
+        # near-peak clusters on top of M2 (up to 8 or 24 hours per series)
+        for k in K_EXP:
+            for case, variants in (("pv_bat", ("M2p8", "M2p24")), ("pv_bat_bak1", ("M2p8",))):
+                for v in variants:
+                    j.append((case, v, "rom", k))
+                    j.append((case, v, "regret", k))
+    if exp in ("E8", "all"):
+        # robustness: other noise seeds and a sharp 1-day cold snap
+        for case in ("pv_bat_s1", "pv_bat_s2", "pv_bat_sharp"):
+            j.append((case, "M0", "profiles", 0))
+            j.append((case, "M0", "full", 0))
+            for k in (96, 192, 384, 768):
+                for v in ("M1", "M2", "M2p8"):
+                    j.append((case, v, "rom", k))
+                    j.append((case, v, "regret", k))
     return list(dict.fromkeys(j))
 
 
 def main() -> None:
     exp = sys.argv[1]
-    workers = int(sys.argv[2]) if len(sys.argv) > 2 else 4
+    # The Gurobi licence allows at most 3 simultaneous solves
+    workers = int(sys.argv[2]) if len(sys.argv) > 2 else 3
     todo = jobs(exp)
     phases = [
         [j for j in todo if j[2] != "regret"],

@@ -79,6 +79,6 @@
 | `src/ehubx/{data,model,writer}/` | **No changes required.** |
 
 ### Recommended Next Steps
-1. **Merge `#57` (`M2`) as-is**: it is a strict bugfix for typical-hour clustering (exact totals, peaks kept in all stages, no crashes). It does not give better sizing than `M1` at moderate `K`. Protecting peak duration (near-peak hours or extreme days) is a possible follow-up.
+1. **Merge `#57` (`M2`) as-is**: it is a strict bugfix for typical-hour clustering (exact totals, peaks kept in all stages, no crashes). It does not give better sizing than `M1` at moderate `K`. A simple near-peak cluster did not fix this reliably (E2p in `REPORT.md`).
 2. **Run a small `E4b` experiment** (`M3e` on `pv_bat` and `swissx`) to test extreme-day selection rules (peaks-only vs. non-trivial max/min vs. capped extremes) and confirm `< 1 %` ROM cost error **and** `< 1 %` Design Regret simultaneously.
 3. **Implement `hours_per_period=24` in `src/ehubx/core/rom.py`** in a dedicated follow-up PR with unit tests in `tests/tests_core/test_rom.py`.

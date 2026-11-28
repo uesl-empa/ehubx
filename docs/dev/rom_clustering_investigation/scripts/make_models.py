@@ -4,6 +4,8 @@ Models created:
   - pv_bat:        1-stage free-capacity PV + Battery + Heat Pump + Boiler + TES
   - pv_bat_nostor: same as pv_bat without Bat and TES
   - pv_bat_bak1:   same as pv_bat with emergency heat at 1.0 instead of 5.0 CHF/kWh
+  - pv_bat_s1/_s2: same as pv_bat with noise seeds 1 and 2
+  - pv_bat_sharp:  same as pv_bat with a 1-day cold snap (width 0.5 d, +60 kW)
   - demo_nostor:   copy of examples/clustering_demo without EBM storage (X2)
 """
 
@@ -39,7 +41,7 @@ def _ar1(rng: np.random.Generator, n: int, phi: float, sigma: float) -> np.ndarr
     return x
 
 
-def _build_pv_bat_profiles(seed: int = 42):
+def _build_pv_bat_profiles(seed: int = 42, snap_width: float = 2.0, snap_amp: float = 45.0):
     rng = np.random.default_rng(seed)
     n = 8760
     t = np.arange(n)
@@ -74,11 +76,11 @@ def _build_pv_bat_profiles(seed: int = 42):
     # 3. Heat demand [kW]: winter heating + morning/evening peaks + 5-day cold snap
     heat_season = np.clip((winter + 0.25) / 1.25, 0.0, 1.0) ** 1.3
     heat_diurnal = 0.72 + 0.32 * morning + 0.28 * evening
-    cold_snap = np.exp(-0.5 * ((day - 22.0) / 2.0) ** 2)
+    cold_snap = np.exp(-0.5 * ((day - 22.0) / snap_width) ** 2)
     heat_noise = _ar1(rng, n, phi=0.80, sigma=2.5)
     heat_dem = np.where(
         heat_season > 0.02,
-        (78.0 * heat_season * heat_diurnal + 45.0 * cold_snap + heat_noise),
+        (78.0 * heat_season * heat_diurnal + snap_amp * cold_snap + heat_noise),
         0.0,
     )
     heat_dem = np.clip(heat_dem, 0.0, 155.0)
@@ -102,12 +104,19 @@ def _build_pv_bat_profiles(seed: int = 42):
     return solar, el_dem, heat_dem, hp_cop, el_price
 
 
-def make_pv_bat(name: str = "pv_bat", include_storage: bool = True, backup_price: float = 5.0) -> str:
+def make_pv_bat(
+    name: str = "pv_bat",
+    include_storage: bool = True,
+    backup_price: float = 5.0,
+    seed: int = 42,
+    snap_width: float = 2.0,
+    snap_amp: float = 45.0,
+) -> str:
     root = os.path.join(MODELS_DIR, name, "inputs")
     if os.path.exists(os.path.join(MODELS_DIR, name)):
         shutil.rmtree(os.path.join(MODELS_DIR, name))
 
-    solar, el_dem, heat_dem, hp_cop, el_price = _build_pv_bat_profiles()
+    solar, el_dem, heat_dem, hp_cop, el_price = _build_pv_bat_profiles(seed, snap_width, snap_amp)
 
     _write_text(
         os.path.join(root, "basic", "stages.yaml"),
@@ -332,4 +341,7 @@ if __name__ == "__main__":
     p2 = make_pv_bat("pv_bat_nostor", include_storage=False)
     p3 = make_demo_nostor()
     p4 = make_pv_bat("pv_bat_bak1", include_storage=True, backup_price=1.0)
-    print("Generated:", p1, p2, p3, p4, sep="\n  ")
+    p5 = make_pv_bat("pv_bat_s1", seed=1)
+    p6 = make_pv_bat("pv_bat_s2", seed=2)
+    p7 = make_pv_bat("pv_bat_sharp", snap_width=0.5, snap_amp=60.0)
+    print("Generated:", p1, p2, p3, p4, p5, p6, p7, sep="\n  ")

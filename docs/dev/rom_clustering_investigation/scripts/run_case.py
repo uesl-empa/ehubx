@@ -15,6 +15,7 @@ mode    profiles  original time series only (no clustering, no solve)
                   capacities are NOT fixed, so use it only on models without
                   network links to size, e.g. pv_bat, not demo)
 method  tsam (default) | M3 (typical days) | M4 (temporal downsampling)
+        | M2p<n> (M2 plus a near-peak cluster of up to n hours per series)
 """
 
 import copy
@@ -55,6 +56,9 @@ CASES = {
     "pv_bat": os.path.join(INV, "models", "pv_bat"),
     "pv_bat_nostor": os.path.join(INV, "models", "pv_bat_nostor"),
     "pv_bat_bak1": os.path.join(INV, "models", "pv_bat_bak1"),
+    "pv_bat_s1": os.path.join(INV, "models", "pv_bat_s1"),
+    "pv_bat_s2": os.path.join(INV, "models", "pv_bat_s2"),
+    "pv_bat_sharp": os.path.join(INV, "models", "pv_bat_sharp"),
     "demo_nostor": os.path.join(INV, "models", "demo_nostor"),
 }
 SWISSX_DIR = os.path.join(INV, "models", "swissx", "profiles")
@@ -219,6 +223,81 @@ def cluster_downsample(system: EnergySystem, target: int) -> EnergySystem:
     return _apply_clustered_system(system, num_ts, order_by_stage, df_cl_by_stage)
 
 
+def cluster_near_peak(system: EnergySystem, target: int, n_near: int) -> EnergySystem:
+    """M2p<n>: M2 (#57) plus one near-peak cluster per series.
+
+    As M2: the max and min hour of every non-constant series are single-hour
+    clusters, the other hours are clustered with tsam (hierarchical) into
+    max(target, 2 x series) regular clusters, values are member means.
+    In addition, for every non-constant series, its n_near highest remaining
+    hours (only those in the top 20 % of its range, not already taken by an
+    extreme or another near-peak group) form one extra cluster. This keeps
+    how many hours lie close to a peak, which single-hour extremes lose.
+    """
+    dfs = _extract_stage_dfs(system)
+    num_ser_max = max(len(df.columns) for df in dfs.values())
+    num_ts_reg = max(target, 2 * num_ser_max)
+
+    groups_by_stage = {}
+    for s, df_s in dfs.items():
+        vals = df_s.to_numpy()
+        taken = np.zeros(len(df_s), dtype=bool)
+        groups = []
+        for col in vals.T:  # extremes, as in M2
+            if col.max() == col.min():
+                continue
+            for pos in (int(np.argmax(col)), int(np.argmin(col))):
+                if not taken[pos]:
+                    taken[pos] = True
+                    groups.append([pos])
+        for col in vals.T:  # near-peak groups
+            lo, hi = col.min(), col.max()
+            if hi == lo:
+                continue
+            cand = np.flatnonzero(~taken & (col >= hi - 0.2 * (hi - lo)))
+            cand = cand[np.argsort(-col[cand], kind="stable")][:n_near]
+            if len(cand):
+                taken[cand] = True
+                groups.append(sorted(int(p) for p in cand))
+        groups_by_stage[s] = groups
+    num_ts = num_ts_reg + max(len(g) for g in groups_by_stage.values())
+
+    order_by_stage = {}
+    df_cl_by_stage = {}
+    for s, df_s in dfs.items():
+        groups = groups_by_stage[s]
+        n_reg = num_ts - len(groups)
+        is_grp = np.zeros(len(df_s), dtype=bool)
+        for g in groups:
+            is_grp[g] = True
+        pos_reg = np.flatnonzero(~is_grp)
+        df_reg = df_s.iloc[pos_reg].copy()
+        df_reg.index = pd.to_datetime(np.arange(1, len(pos_reg) + 1), unit="h")
+        agg = tsam.TimeSeriesAggregation(
+            df_reg,
+            noTypicalPeriods=n_reg,
+            hoursPerPeriod=1,
+            clusterMethod="hierarchical",
+            extremePeriodMethod="None",
+            rescaleClusterPeriods=False,
+            representationMethod="meanRepresentation",
+        )
+        agg.createTypicalPeriods()
+        order = np.empty(len(df_s), dtype=int)
+        order[pos_reg] = np.asarray(agg.clusterOrder, dtype=int)
+        for i, g in enumerate(groups):
+            order[g] = n_reg + i
+        labels, first_pos = np.unique(order, return_index=True)
+        if len(labels) != num_ts:
+            raise RuntimeError(f"stage {s}: {len(labels)} clusters instead of {num_ts}")
+        relabel = np.empty(num_ts, dtype=int)
+        relabel[labels[np.argsort(first_pos)]] = np.arange(num_ts)
+        order = relabel[order]
+        order_by_stage[s] = order
+        df_cl_by_stage[s] = df_s.groupby(order).mean()
+    return _apply_clustered_system(system, num_ts, order_by_stage, df_cl_by_stage)
+
+
 # ------------------------------------------------------- dump helpers --
 
 
@@ -337,6 +416,10 @@ def main() -> None:
                 ex._energy_system_rom = red
         elif method == "M4":
             red = cluster_downsample(system, target)
+            if ex is not None:
+                ex._energy_system_rom = red
+        elif method.startswith("M2p"):
+            red = cluster_near_peak(system, target, int(method[3:]))
             if ex is not None:
                 ex._energy_system_rom = red
         else:
