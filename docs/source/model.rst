@@ -35,10 +35,19 @@ The ehubX model is built from sub-models (or *modules*) that address different a
         |-- ebm_tech_model
         |-- ates_model
         |-- hp_tech_model
+        |-- wind_tech_model
     |-- self_sufficiency_model
     |-- autonomy_model
 
-Each model is responsible for a specific aspect of the energy system and most models are built independently from each other, relying only on models which lie higher up in the hierarchy. This modular structure allows for easy extension of the framework by adding new models or modifying existing ones. The :ref:`energy system model<energy_system_model>` serves as the overarching bridge that integrates all sub-models into a cohesive whole. We will start here with the individual model although some users may find it more intuitive to start with the :ref:`energy system model<energy_system_model>` first.
+Each model is responsible for a specific aspect of the energy system and most models are built independently from each other, relying only on models which lie higher up in the hierarchy. This modular structure allows for easy extension of the framework by adding new models or modifying existing ones. The :ref:`energy system model<energy_system_model>` serves as the overarching bridge that integrates all sub-models into a cohesive whole. We will start here with the individual model although some users may find it more intuitive to start with the :ref:`energy system model<energy_system_model>` first. For wind-specific implementation details and data flow, see :ref:`wind_module`.
+
+
+.. toctree::
+   :maxdepth: 1
+
+   wind_module
+
+
 
 .. _stage_model:
 
@@ -953,6 +962,99 @@ We recall that :math:`{P}_{BigMGeneric}` is the demand-based default big-M param
 
 
 
+.. _wind_tech_model:
+
+Wind model
+-----------
+
+*Wind technologies* are generation units that convert kinetic wind energy into electrical power. An overview of the wind inputs and data structures is given in :ref:`wind_module`. The wind technology model defines its own set of tech tuples
+
+:raw-math:`\begin{align*} \mathcal{S}_{WindTechTuple} = \big \{ (s, h, x) \in \mathcal{S}_{TechTuple}: x \text{ is a wind technology} \big \} \end{align*}`
+
+For each tuple :math:`(s, h, x) \in \mathcal{S}_{WindTechTuple}`, the capacity :math:`\mathcal{V}_{TechCap}[s, h, x]` is the installed rated power of turbine type :math:`x` at hub :math:`h` in stage :math:`s`, in the model power unit (e.g. kW). It is continuous, so a solution can correspond to a fractional number of turbines.
+
+**Wind groups and terrain sub-groups**
+
+Each *wind group* :math:`w \in \mathcal{S}_{WindGroups}` represents a geographic wind zone with its own wind-speed time series (:ref:`wind_speed_csv`) and reference height (:ref:`wind_groups_csv`). If :ref:`wind_terrain_areas_csv` is given, each wind group is split into *terrain sub-groups* :math:`(w, \tau)`, where the terrain :math:`\tau` (:ref:`wind_terrains_csv`) determines the surface roughness :math:`z_0[\tau]`. Otherwise, each wind group forms a single sub-group without a terrain. We collect all sub-groups in the set :math:`\mathcal{S}_{WindSubGroup}`.
+
+The installed capacity is distributed over the sub-groups:
+
+:raw-math:`\begin{align*} \mathcal{V}_{WindTechCapInGroup}&: \mathcal{S}_{WindTechTuple} \times \mathcal{S}_{WindSubGroup} \to \mathbb{R}_0^+ \\ \mathcal{V}_{TechCap}[s, h, x] &= \sum_{(w, \tau) \in \mathcal{S}_{WindSubGroup}} \mathcal{V}_{WindTechCapInGroup}[s, h, x, w, \tau] \end{align*}`
+
+If *allowed_terrains* is set for technology :math:`x` in :ref:`techs_yaml`, its capacity is forced to zero in all other terrains:
+
+:raw-math:`\begin{align*} \mathcal{V}_{WindTechCapInGroup}[s, h, x, w, \tau] = 0 \quad \text{if } \tau \notin allowed\_terrains[x] \end{align*}`
+
+**Available capacity factor**
+
+The available output per unit of capacity, :math:`CF_{avail}[s, x, w, \tau, t] \in [0, 1]`, is a parameter computed before the optimization in four steps.
+
+1. The wind speed :math:`\bar{v}_{ref} = wind\_speed[s, w, t]` at the reference height :math:`z_{ref}[w]` is adjusted to the hub height :math:`z_{hub}[x]` with the logarithmic wind profile of the sub-group's terrain:
+
+   :raw-math:`\begin{align*} \bar{v} = \bar{v}_{ref} \cdot \frac{\ln \big( z_{hub}[x] / z_0[\tau] \big)}{\ln \big( z_{ref}[w] / z_0[\tau] \big)} \end{align*}`
+
+2. The turbulence intensity :math:`TI` is taken, in order of precedence, from :ref:`wind_turbulence_intensity_profile_csv` (per time step), from :ref:`wind_turbulence_intensity_fixed_csv` (per stage and wind group), or derived from the roughness as :math:`TI = 1 / \ln \big( z_{hub}[x] / z_0[\tau] \big)`.
+
+3. Short-term fluctuations around :math:`\bar{v}` are represented by a normal distribution with standard deviation :math:`\sigma = \max(TI \cdot \bar{v},\, 0.05 \text{ m/s})`. The expected power per turbine is evaluated on a grid of wind speeds :math:`v_i` with spacing 0.25 m/s:
+
+   :raw-math:`\begin{align*} P_{avail}[s, x, w, \tau, t] = \frac{\sum_i \omega_i \cdot P(v_i)}{\sum_i \omega_i}, \quad \omega_i = \exp\!\left(-\frac{(v_i - \bar{v})^2}{2\sigma^2}\right) \end{align*}`
+
+   with the idealized power curve
+
+   :raw-math:`\begin{align*} P(v) = \begin{cases} 0 & \text{if } v < v_{in} \text{ or } v \ge v_{out} \\ \min\!\big(P_{rated},\; \tfrac{1}{2}\,\rho\, A\, C_p\, v^3\big) & \text{otherwise} \end{cases} \end{align*}`
+
+   Here :math:`v_{in}` and :math:`v_{out}` are *cut_in_speed* (applied with a tolerance of 0.1 m/s) and *cut_out_speed*, :math:`P_{rated}` is *rated_power*, :math:`C_p` is *power_coefficient*, :math:`A = \pi (d/2)^2` is the rotor swept area for the *rotor_diameter* :math:`d`, and :math:`\rho = 1.225` kg/m³ is the air density at sea level. *rated_speed* is not used. If :math:`TI \le 0`, :math:`P(\bar{v})` is used directly.
+
+4. The capacity factor is the expected power relative to the rated power:
+
+   :raw-math:`\begin{align*} CF_{avail}[s, x, w, \tau, t] = P_{avail}[s, x, w, \tau, t] \, / \, P_{rated}[x] \end{align*}`
+
+**Output and curtailment**
+
+In each sub-group, the available output is split between useful output and curtailment, and the total output is the sum over the sub-groups:
+
+:raw-math:`\begin{align*} \mathcal{V}_{WindTechOutInGroup}[s, h, x, w, \tau, t] + \mathcal{V}_{WindTechCurt}[s, h, x, w, \tau, t] &= CF_{avail}[s, x, w, \tau, t] \cdot \mathcal{V}_{WindTechCapInGroup}[s, h, x, w, \tau] \\ \mathcal{V}_{WindTechOut}[s, h, x, t] &= \sum_{(w, \tau) \in \mathcal{S}_{WindSubGroup}} \mathcal{V}_{WindTechOutInGroup}[s, h, x, w, \tau, t] \end{align*}`
+
+Curtailment can be bounded with :math:`curtail\_max\_rel` and :math:`curtail\_min\_rel`, which may be given at the technology level (:ref:`techs_yaml`) and at the hub level (:ref:`hubs_yaml`); the more restrictive value is used:
+
+:raw-math:`\begin{align*} curtail\_min\_rel[s, h, x] \cdot CF_{avail} \cdot \mathcal{V}_{WindTechCapInGroup} \le \mathcal{V}_{WindTechCurt}[s, h, x, w, \tau, t] \le curtail\_max\_rel[s, h, x] \cdot CF_{avail} \cdot \mathcal{V}_{WindTechCapInGroup} \end{align*}`
+
+where :math:`CF_{avail}` and :math:`\mathcal{V}_{WindTechCapInGroup}` carry the same indices as the curtailment.
+
+**Area constraints**
+
+Where :ref:`wind_areas_csv` defines an area :math:`wind\_area[s, h, w]`, each sub-group may use its share of it,
+
+:raw-math:`\begin{align*} Area_{avail}[s, h, w, \tau] = wind\_area[s, h, w] \cdot \frac{frac[w, \tau]}{\sum_{\tau'} frac[w, \tau']} \end{align*}`
+
+with the terrain shares :math:`frac` from :ref:`wind_terrain_areas_csv`. Since capacity is in power units, the footprint of a technology is its capacity divided by the rated power of one turbine, times *area_per_turbine*. The area limit applies both to the capacity present in a stage and to all installations still within their lifetime:
+
+:raw-math:`\begin{align*} \sum_{x} \mathcal{V}_{WindTechCapInGroup}[s, h, x, w, \tau] \cdot \frac{area\_per\_turbine[x]}{P_{rated}[x]} &\le Area_{avail}[s, h, w, \tau] \\ \sum_{s_{instl}} \sum_{x} \mathcal{V}_{WindTechCapInstlInGroup}[s_{instl}, h, x, w, \tau] \cdot \frac{area\_per\_turbine[x]}{P_{rated}[x]} &\le Area_{avail}[s, h, w, \tau] \end{align*}`
+
+where the second sum runs over the installation stages :math:`s_{instl}` whose installations are still within their lifetime in stage :math:`s`. Without :ref:`wind_areas_csv`, wind capacity is not limited by area.
+
+**Location of installed capacity**
+
+New installations are also tracked per sub-group, and a turbine stays in the sub-group where it was built for its whole lifetime:
+
+:raw-math:`\begin{align*} \mathcal{V}_{TechCapInstl}[s, h, x] &= \sum_{(w, \tau) \in \mathcal{S}_{WindSubGroup}} \mathcal{V}_{WindTechCapInstlInGroup}[s, h, x, w, \tau] \\ \mathcal{V}_{WindTechCapInGroup}[s, h, x, w, \tau] &\ge \sum_{s_{instl}} \mathcal{V}_{WindTechCapInstlInGroup}[s_{instl}, h, x, w, \tau] \end{align*}`
+
+with the sum again over installations still within their lifetime in stage :math:`s`.
+
+**Terrain-adjusted costs**
+
+If :ref:`wind_terrain_multipliers_csv` is given, the cost variables :math:`\mathcal{V}_{TechCostCapex}` and :math:`\mathcal{V}_{TechCostOpexCap}` of the :ref:`technology model <tech_model>` are evaluated per sub-group for wind technologies, with the multipliers :math:`m^{one\_time\_capex}`, :math:`m^{capex\_per\_cap}`, :math:`m^{one\_time\_opex}` and :math:`m^{opex\_per\_cap}` (default 1):
+
+:raw-math:`\begin{align*} \mathcal{V}_{TechCostCapex}[s, h, x] &= CRF \cdot \sum_{s_{instl}} \sum_{(w, \tau)} \Big( one\_time\_capex \cdot m^{one\_time\_capex}[w, \tau] \cdot \mathcal{V}_{YWindTechCapInstlGroup}[s_{instl}, h, x, w, \tau] + capex\_per\_cap \cdot m^{capex\_per\_cap}[w, \tau] \cdot \mathcal{V}_{WindTechCapInstlInGroup}[s_{instl}, h, x, w, \tau] \Big) \\ \mathcal{V}_{TechCostOpexCap}[s, h, x] &= \sum_{(w, \tau)} \Big( one\_time\_opex \cdot m^{one\_time\_opex}[w, \tau] \cdot \mathcal{V}_{YWindTechUsedGroup}[s, h, x, w, \tau] + opex\_per\_cap \cdot m^{opex\_per\_cap}[w, \tau] \cdot \mathcal{V}_{WindTechCapInGroup}[s, h, x, w, \tau] \Big) \end{align*}`
+
+where the cost parameters are those of technology :math:`x` (CAPEX in the installation stage, OPEX in stage :math:`s`), the sum over :math:`s_{instl}` again runs over installations within their lifetime, and the binary variables :math:`\mathcal{V}_{YWindTechCapInstlGroup}` and :math:`\mathcal{V}_{YWindTechUsedGroup}` indicate whether capacity is installed or present in a sub-group (big-M constraints). The one-time costs are therefore charged once per sub-group in which a technology is built.
+
+**Assumptions and limitations**
+
+* The power curve is idealized: a constant power coefficient up to rated power instead of a manufacturer's curve.
+* The air density is fixed at its sea-level value; at higher sites it is lower (about 12% at 1200 m), so the output is overestimated there.
+* Roughness enters only through the logarithmic wind profile and the derived turbulence intensity. There is no displacement height for tall vegetation such as forest, so a rougher terrain can yield *more* output above the reference height than a smoother one.
+
 .. _network_model:
 
 Network model
@@ -1380,3 +1482,5 @@ This variable is a possible objective function of the system alongside the CO2 t
    .. raw:: latex
 
       \end{landscape}
+
+
