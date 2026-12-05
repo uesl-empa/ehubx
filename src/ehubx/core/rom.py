@@ -687,7 +687,7 @@ def _reduce_by_map(
                 "Failed to write ROM because rom_dir_path is unspecified",
                 module=LOG_MODULE_STR,
             )
-        time_map = [
+        time_map: List[Tuple[StageId, TimeId, Optional[TimeId]]] = [
             (s, t_full, sys.times.get_cluster_ts(s, t_full))
             for s in energy_system.stages.ids
             for t_full in energy_system.times.ids_horizon
