@@ -4,7 +4,7 @@ import copy
 import csv
 import os
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import Enum
 from typing import Dict, List, Optional, Tuple
 
@@ -36,6 +36,29 @@ class RomMethod(Enum):
 
     CUT_TIME = "cut time"
     """Cut all time series after num_ts_target"""
+
+    TIMESLICES_STEM = "stem time slices"
+    """Fixed calendar time slices as in the Swiss TIMES Energy system Model
+    (STEM): 4 seasons x 3 day types (working day, Saturday, Sunday) x 24 h =
+    288 time steps. Public holidays count as Sundays. Each time step takes the
+    mean of its hours. Needs RomSettings.calendar_year"""
+
+    SEGMENTS_TSAM = "tsam segmentation"
+    """Segmentation as in PyPSA-Eur: num_ts_target segments of neighbouring
+    hours with similar values (tsam, one period of the full horizon, series
+    normalised by their maximum). Each segment takes the mean of its hours"""
+
+    TYPICAL_DAYS_KMEDOIDS = "k-medoids typical days"
+    """Typical days as in MANGO: the peak day of every demand profile is kept
+    as its own day, all other days are grouped with k-medoids into
+    RomSettings.num_typical_days groups (plus extra groups in stages with
+    fewer peak days, so that all stages have the same number of days). Each
+    group takes the values of its medoid, i.e. of a real day"""
+
+    SAMPLE_DAYS = "sample days"
+    """Sampling as in Nexus-e (CentIv): every n-th day is simulated
+    (RomSettings.sample_every_n_days, default 2) and the following n - 1 days
+    are copies of it"""
 
 
 # -------- #
@@ -73,10 +96,22 @@ class RomSettings:
         self._num_ts_target = num_ts_target
 
     def __init__(
-        self, method: RomMethod = RomMethod.CLUSTER_TSAM, num_ts_target: int = 10
+        self,
+        method: RomMethod = RomMethod.CLUSTER_TSAM,
+        num_ts_target: int = 10,
+        calendar_year: Optional[int] = None,
+        num_typical_days: int = 6,
+        sample_every_n_days: int = 2,
     ) -> None:
         self.method = method
         self.num_ts_target = num_ts_target
+        self.calendar_year = calendar_year
+        """Year of the first horizon time step (TIMESLICES_STEM only). The
+        horizon starts on 1 January of this year at 00:00"""
+        self.num_typical_days = num_typical_days
+        """Number of typical days without peak days (TYPICAL_DAYS_KMEDOIDS)"""
+        self.sample_every_n_days = sample_every_n_days
+        """Sampling interval in days (SAMPLE_DAYS)"""
 
 
 def rom(
@@ -149,6 +184,17 @@ def rom(
             write_rom,
             rom_dir_path,
             add_time_to_dir,
+        )
+
+    # Methods that map every horizon hour to a time step
+    if rom_settings.method in (
+        RomMethod.TIMESLICES_STEM,
+        RomMethod.SEGMENTS_TSAM,
+        RomMethod.TYPICAL_DAYS_KMEDOIDS,
+        RomMethod.SAMPLE_DAYS,
+    ):
+        sys_rom = _reduce_by_map(
+            energy_system, rom_settings, write_rom, rom_dir_path, add_time_to_dir
         )
 
     # Return
@@ -519,6 +565,402 @@ def __cluster_stage(
     df_cl = df_s.groupby(order).mean()
     df_cl.index = df_cl.index + 1
     return order, df_cl
+
+
+# ------------------------------------------------------------------------ #
+# ROM methods that map every horizon hour to a time step (STEM time slices, #
+# PyPSA-Eur segmentation, MANGO typical days, Nexus-e day sampling)         #
+# ------------------------------------------------------------------------ #
+HOURS_PER_DAY: int = 24
+
+
+def _reduce_by_map(
+    energy_system: EnergySystem,
+    rom_settings: RomSettings,
+    write_rom: bool,
+    rom_dir_path: Optional[str],
+    add_time_to_dir: bool,
+) -> Optional[EnergySystem]:
+    """
+    Reduce the time horizon with a method that assigns every horizon time step
+    of a stage to one reduced time step. Each reduced time step gets the
+    number of its horizon time steps as weight. All stages get the same
+    number of reduced time steps.
+
+    :param energy_system: Energy system data object
+    :type energy_system: EnergySystem
+    :param rom_settings: Settings for reduced-order modeling
+    :type rom_settings: RomSettings
+    :param write_rom: Whether to write ROM output
+    :type write_rom: bool
+    :param rom_dir_path: Path of rom directory for writing outputs
+    :type rom_dir_path: Optional[str]
+    :param add_time_to_dir: Whether a timestamp should be added to the ROM
+        directory path
+    :type add_time_to_dir: bool
+    :return: The reduced energy system, or None if the method would not reduce
+        the number of time steps
+    """
+    start_time = datetime.now()
+    method = rom_settings.method
+    logging.log(
+        f"Starting reduced-order modeling ({method.value} strategy)",
+        module=LOG_MODULE_STR,
+    )
+    num_ts_hor = energy_system.times.num_horizon_ts
+    df_by_s = __stage_frames(energy_system)
+
+    # Assignment (0-based reduced time step of every horizon time step) and
+    # values (one row per reduced time step) for every stage
+    assign_by_s: Dict[StageId, np.ndarray] = {}
+    vals_by_s: Dict[StageId, pd.DataFrame] = {}
+    if method == RomMethod.TIMESLICES_STEM:
+        if rom_settings.calendar_year is None:
+            raise exceptions.EhubXException(
+                "STEM time slices need RomSettings.calendar_year (the year of "
+                "the first horizon time step)",
+                module=LOG_MODULE_STR,
+            )
+        assign = __stem_assignment(num_ts_hor, rom_settings.calendar_year)
+        for s, df_s in df_by_s.items():
+            assign_by_s[s], vals_by_s[s] = __member_means(df_s, assign)
+    elif method == RomMethod.SEGMENTS_TSAM:
+        for s, df_s in df_by_s.items():
+            assign = __segment_assignment(df_s, rom_settings.num_ts_target)
+            assign_by_s[s], vals_by_s[s] = __member_means(df_s, assign)
+    elif method == RomMethod.TYPICAL_DAYS_KMEDOIDS:
+        __check_full_days(num_ts_hor)
+        peaks_by_s = {
+            s: __demand_peak_days(df_s) for s, df_s in df_by_s.items()
+        }
+        num_peaks_max = max(len(p) for p in peaks_by_s.values())
+        for s, df_s in df_by_s.items():
+            k_s = rom_settings.num_typical_days + num_peaks_max - len(peaks_by_s[s])
+            rep_day = __kmedoids_days(df_s, peaks_by_s[s], k_s)
+            assign_by_s[s], vals_by_s[s] = __representative_days(df_s, rep_day)
+    elif method == RomMethod.SAMPLE_DAYS:
+        __check_full_days(num_ts_hor)
+        n = rom_settings.sample_every_n_days
+        if n < 1:
+            raise exceptions.EhubXException(
+                f"sample_every_n_days must be at least 1, got {n}",
+                module=LOG_MODULE_STR,
+            )
+        days = np.arange(num_ts_hor // HOURS_PER_DAY)
+        rep_day = days - days % n
+        for s, df_s in df_by_s.items():
+            assign_by_s[s], vals_by_s[s] = __representative_days(df_s, rep_day)
+    else:
+        raise exceptions.EhubXException(
+            f"Method {method} cannot be used with _reduce_by_map",
+            module=LOG_MODULE_STR,
+        )
+
+    # Every stage must have the same number of reduced time steps
+    num_by_s = {s: len(v) for s, v in vals_by_s.items()}
+    num_ts = max(num_by_s.values())
+    if len(set(num_by_s.values())) != 1:
+        raise exceptions.EhubXException(
+            f"Stages got different numbers of reduced time steps: {num_by_s}",
+            module=LOG_MODULE_STR,
+        )
+    if num_ts >= num_ts_hor:
+        logging.log_warning(
+            f"Stopped reduced-order modeling because the number of reduced time "
+            f"steps ({num_ts}) would not be smaller than the number of horizon "
+            f"time steps ({num_ts_hor})",
+            module=LOG_MODULE_STR,
+        )
+        return None
+
+    sys = __apply_assignment(energy_system, assign_by_s, vals_by_s, num_ts)
+    for s in df_by_s:
+        logging.log(
+            f"Finished {method.value} for stage {s} with {num_ts} time steps",
+            module=LOG_MODULE_STR,
+        )
+
+    # Write ROM output
+    if write_rom:
+        if rom_dir_path is None:
+            raise exceptions.EhubXException(
+                "Failed to write ROM because rom_dir_path is unspecified",
+                module=LOG_MODULE_STR,
+            )
+        time_map = [
+            (s, t_full, sys.times.get_cluster_ts(s, t_full))
+            for s in energy_system.stages.ids
+            for t_full in energy_system.times.ids_horizon
+        ]
+        __write_rom_time_map(time_map, rom_dir_path, add_time_to_dir)
+        write_data_time_series(sys, os.path.join(rom_dir_path, DIRNAME_PROFILES))
+
+    elapsed = datetime.now() - start_time
+    logging.log(
+        f"Finished reduced-order modeling. Elapsed time: "
+        f"{int(elapsed.total_seconds())}s",
+        module=LOG_MODULE_STR,
+    )
+    return sys
+
+
+def __stage_frames(energy_system: EnergySystem) -> Dict[StageId, pd.DataFrame]:
+    """
+    Time series of every stage, one column per series and one row per horizon
+    time step (rows in horizon order)
+    """
+    df = __series_to_df(energy_system)
+    df_by_s: Dict[StageId, pd.DataFrame] = {}
+    for s in energy_system.stages.ids:
+        try:
+            df_by_s[s] = df.xs(s.key, level=1, axis=1, drop_level=False)
+        except KeyError as exc:
+            raise exceptions.EhubXException(
+                f"No time series data was detected for stage {s}. Reduced-order "
+                "modeling needs time series data in every stage",
+                module=LOG_MODULE_STR,
+            ) from exc
+        if not np.isfinite(df_by_s[s].to_numpy()).all():
+            raise exceptions.EhubXException(
+                f"Time series in stage {s} contain non-finite values",
+                module=LOG_MODULE_STR,
+            )
+    return df_by_s
+
+
+def __check_full_days(num_ts_hor: int) -> None:
+    if num_ts_hor % HOURS_PER_DAY != 0:
+        raise exceptions.EhubXException(
+            f"Day-based reduction needs a horizon of full days, but the horizon "
+            f"has {num_ts_hor} time steps",
+            module=LOG_MODULE_STR,
+        )
+
+
+def __member_means(
+    df_s: pd.DataFrame, assign: np.ndarray
+) -> Tuple[np.ndarray, pd.DataFrame]:
+    """
+    Renumber the reduced time steps by first appearance and give each the mean
+    of its horizon time steps (weighted sums are preserved exactly)
+    """
+    labels, first_pos = np.unique(assign, return_index=True)
+    relabel = {lab: k for k, lab in enumerate(labels[np.argsort(first_pos)])}
+    order = np.array([relabel[a] for a in assign])
+    vals = df_s.reset_index(drop=True).groupby(order).mean()
+    return order, vals
+
+
+def __representative_days(
+    df_s: pd.DataFrame, rep_day: np.ndarray
+) -> Tuple[np.ndarray, pd.DataFrame]:
+    """
+    Every day d takes the values of day rep_day[d] (a real day). The reduced
+    time steps are (representative day, hour), numbered by first appearance
+    """
+    days_used = list(dict.fromkeys(int(r) for r in rep_day))
+    pos = {d: k for k, d in enumerate(days_used)}
+    order = np.array(
+        [pos[int(rep_day[d])] * HOURS_PER_DAY + h for d in range(len(rep_day))
+         for h in range(HOURS_PER_DAY)]
+    )
+    arr = df_s.to_numpy()
+    rows = [
+        arr[d * HOURS_PER_DAY + h] for d in days_used for h in range(HOURS_PER_DAY)
+    ]
+    vals = pd.DataFrame(rows, columns=df_s.columns)
+    return order, vals
+
+
+def __easter(year: int) -> datetime:
+    """Easter Sunday (Gregorian calendar, anonymous algorithm)"""
+    a, b, c = year % 19, year // 100, year % 100
+    d, e = b // 4, b % 4
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = c // 4, c % 4
+    l_ = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l_) // 451
+    month = (h + l_ - 7 * m + 114) // 31
+    day = (h + l_ - 7 * m + 114) % 31 + 1
+    return datetime(year, month, day)
+
+
+def swiss_holidays(year: int) -> List[datetime]:
+    """
+    Public holidays that count as Sundays in the STEM time slices: New Year,
+    Berchtoldstag, Good Friday, Easter Monday, Ascension, Whit Monday, Swiss
+    National Day, Christmas and St Stephen's Day
+    """
+    easter = __easter(year)
+    return [
+        datetime(year, 1, 1),
+        datetime(year, 1, 2),
+        easter - timedelta(days=2),
+        easter + timedelta(days=1),
+        easter + timedelta(days=39),
+        easter + timedelta(days=50),
+        datetime(year, 8, 1),
+        datetime(year, 12, 25),
+        datetime(year, 12, 26),
+    ]
+
+
+def __stem_assignment(num_ts_hor: int, year: int) -> np.ndarray:
+    """
+    Time slice (0-based) of every horizon hour: (season, day type, hour) with
+    seasons winter (Dec-Feb), spring (Mar-May), summer (Jun-Aug), autumn
+    (Sep-Nov) and day types working day, Saturday, Sunday or holiday
+    """
+    __check_full_days(num_ts_hor)
+    holidays = {d.date() for d in swiss_holidays(year)}
+    start = datetime(year, 1, 1)
+    assign = np.empty(num_ts_hor, dtype=int)
+    for day in range(num_ts_hor // HOURS_PER_DAY):
+        date = start + timedelta(days=day)
+        season = (date.month % 12) // 3  # 0 winter, 1 spring, 2 summer, 3 autumn
+        if date.weekday() == 6 or date.date() in holidays:
+            day_type = 2
+        elif date.weekday() == 5:
+            day_type = 1
+        else:
+            day_type = 0
+        base = (season * 3 + day_type) * HOURS_PER_DAY
+        assign[day * HOURS_PER_DAY : (day + 1) * HOURS_PER_DAY] = base + np.arange(
+            HOURS_PER_DAY
+        )
+    return assign
+
+
+def __segment_assignment(df_s: pd.DataFrame, num_seg: int) -> np.ndarray:
+    """
+    Segment (0-based) of every horizon time step, with tsam as in PyPSA-Eur:
+    one period over the full horizon, series divided by their largest
+    absolute value
+    """
+    num_ts_hor = len(df_s)
+    if num_seg >= num_ts_hor:
+        return np.arange(num_ts_hor)
+    scale = df_s.abs().max().replace(0, 1)
+    df_n = df_s.div(scale)
+    df_n.columns = [str(i) for i in range(len(df_n.columns))]
+    df_n.index = pd.date_range("2001-01-01", periods=num_ts_hor, freq="h")
+    agg = tsam.TimeSeriesAggregation(
+        df_n,
+        hoursPerPeriod=num_ts_hor,
+        noTypicalPeriods=1,
+        noSegments=num_seg,
+        segmentation=True,
+    )
+    typ = agg.createTypicalPeriods()
+    durations = np.asarray(typ.index.get_level_values("Segment Duration"), dtype=int)
+    if durations.sum() != num_ts_hor or len(durations) != num_seg:
+        raise exceptions.EhubXException(
+            f"tsam segmentation returned {len(durations)} segments covering "
+            f"{durations.sum()} time steps instead of {num_seg} segments covering "
+            f"{num_ts_hor}",
+            module=LOG_MODULE_STR,
+        )
+    return np.repeat(np.arange(num_seg), durations)
+
+
+def __demand_peak_days(df_s: pd.DataFrame) -> List[int]:
+    """Day (0-based) of the maximum of every non-constant demand profile"""
+    peaks: List[int] = []
+    for col in df_s.columns:
+        if col[0] != TimeSeriesKind.DEMAND.value:
+            continue
+        v = df_s[col].to_numpy()
+        if v.max() == v.min():
+            continue
+        day = int(np.argmax(v)) // HOURS_PER_DAY
+        if day not in peaks:
+            peaks.append(day)
+    return peaks
+
+
+def __kmedoids_days(df_s: pd.DataFrame, peaks: List[int], k: int) -> np.ndarray:
+    """
+    Representative day of every day: peak days represent themselves, all
+    other days are grouped into k groups with k-medoids (alternating method,
+    deterministic start) on the min-max normalised daily profiles of all
+    series. Returns rep_day with rep_day[d] = medoid day of day d
+    """
+    arr = df_s.to_numpy(dtype=float)
+    span = arr.max(axis=0) - arr.min(axis=0)
+    span[span == 0] = 1
+    norm = (arr - arr.min(axis=0)) / span
+    num_days = len(arr) // HOURS_PER_DAY
+    feat = norm.reshape(num_days, HOURS_PER_DAY * arr.shape[1])
+    pool = np.array([d for d in range(num_days) if d not in peaks])
+    if k >= len(pool):
+        rep = np.arange(num_days)
+        return rep
+    x = feat[pool]
+    sq = (x * x).sum(axis=1)
+    dist = np.maximum(sq[:, None] + sq[None, :] - 2 * x @ x.T, 0)
+
+    # Deterministic start: the most central day, then repeatedly the day
+    # farthest from the chosen ones
+    med = [int(np.argmin(dist.sum(axis=1)))]
+    while len(med) < k:
+        med.append(int(np.argmax(dist[:, med].min(axis=1))))
+    for _ in range(100):
+        lab = np.argmin(dist[:, med], axis=1)
+        new = []
+        for j in range(k):
+            mem = np.flatnonzero(lab == j)
+            if len(mem) == 0:
+                new.append(med[j])
+                continue
+            new.append(int(mem[np.argmin(dist[np.ix_(mem, mem)].sum(axis=1))]))
+        if new == med:
+            break
+        med = new
+    lab = np.argmin(dist[:, med], axis=1)
+    rep = np.arange(num_days)
+    rep[pool] = pool[np.asarray(med)[lab]]
+    return rep
+
+
+def __apply_assignment(
+    energy_system: EnergySystem,
+    assign_by_s: Dict[StageId, np.ndarray],
+    vals_by_s: Dict[StageId, pd.DataFrame],
+    num_ts: int,
+) -> EnergySystem:
+    """
+    Build the reduced energy system: time steps 1..num_ts, weights = number of
+    horizon time steps per reduced time step (per stage), cluster map and
+    reduced profiles
+    """
+    sys = copy.deepcopy(energy_system)
+    ids_hor = energy_system.times.ids_horizon_in_order
+    sys.times.clear_ids()
+    for t_key in range(1, num_ts + 1):
+        sys.times.add_id(TimeId(t_key))
+    for s, assign in assign_by_s.items():
+        weights = Counter(int(a) for a in assign)
+        empty = [k + 1 for k in range(num_ts) if weights[k] == 0]
+        if empty:
+            raise exceptions.EhubXException(
+                f"Reduced time steps {empty} of stage {s} do not represent any "
+                "horizon time step",
+                module=LOG_MODULE_STR,
+            )
+        for k in range(num_ts):
+            sys.times.set_weight(s, TimeId(k + 1), weights[k])
+        for t_full, a in zip(ids_hor, assign):
+            sys.times.set_cluster_ts(s, TimeId(int(a) + 1), t_full)
+    for _, _, _, series in sys.time_series:
+        series.clear()
+    df_red = pd.concat(
+        [v.reset_index(drop=True) for v in vals_by_s.values()], axis=1
+    )
+    df_red.index += 1
+    __df_to_series(df_red, sys)
+    return sys
 
 
 # --------- #
