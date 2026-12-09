@@ -50,8 +50,14 @@ VAR_DEMANDUNMET: str = "V_DemandUnmet"
 VAR_DEMANDUNMETCOST: str = "V_DemandUnmetCost"
 """Name of variable for the unmet demand cost"""
 
+VAR_DEMANDUNMETCOSTPERSTAGE: str = "V_DemandUnmetCostPerStage"
+"""Name of variable for the unmet demand penalty cost in one stage s, i.e.;
+V_DemandUnmetCost summed over all hubs h and ecs e of the stage. Building block
+of V_DemandUnmetCostTotal"""
+
 VAR_DEMANDUNMETCOSTTOTAL: str = "V_DemandUnmetCostTotal"
-"""Name of variable for the total unmet demand penalty cost"""
+"""Name of variable for the total unmet demand penalty cost, i.e.;
+V_DemandUnmetCostPerStage summed over all stages s (unweighted)"""
 
 PAR_DEMANDUNMETALLOWED = "P_DemandUnmetAllowed"
 """Name of parameter for allowed unmet demand"""
@@ -64,6 +70,9 @@ PAR_DEMANDUNMETPENALTY: str = "P_DemandUnmetPenalty"
 
 CON_DEMANDUNMETCOST: str = "C_DemandUnmetCost"
 """Name of constraint defining the unmet demand cost"""
+
+CON_DEMANDUNMETCOSTPERSTAGE: str = "C_DemandUnmetCostPerStage"
+"""Name of constraint defining the unmet demand cost per stage"""
 
 CON_DEMANDUNMETCOSTTOTAL: str = "C_DemandUnmetCostTotal"
 """Name of constraint defining the total unmet demand cost"""
@@ -255,6 +264,12 @@ def build(model: Model, system: EnergySystem) -> None:
         VAR_DEMANDUNMETCOST,
         Var(getattr(model, SET_DEMANDTUPLE), within=NonNegativeReals),
     )
+    # [VAR] Unmet demand cost per stage
+    setattr(
+        model,
+        VAR_DEMANDUNMETCOSTPERSTAGE,
+        Var(getattr(model, SET_STAGE), within=NonNegativeReals),
+    )
     # [VAR] Total unmet demand cost
     setattr(
         model,
@@ -263,6 +278,9 @@ def build(model: Model, system: EnergySystem) -> None:
     )
     # [CON] Unmet demand cost
     _con_demand_unmet_cost(model, times)
+
+    # [CON] Unmet demand cost per stage
+    _con_demand_unmet_cost_per_stage(model)
 
     # [CON] Unmet demand total cost
     _con_demand_unmet_cost_total(model)
@@ -436,12 +454,27 @@ def _con_demand_unmet_cost(model: Model, times: Times) -> None:
     )
 
 
-def _con_demand_unmet_cost_total(model: Model) -> None:
+def _con_demand_unmet_cost_per_stage(model: Model) -> None:
     S_DemandTuple = getattr(model, SET_DEMANDTUPLE)
 
+    def __rule_demand_unmet_cost_per_stage(m, s):
+        return getattr(m, VAR_DEMANDUNMETCOSTPERSTAGE)[s] == sum(
+            getattr(m, VAR_DEMANDUNMETCOST)[s_, h, e]
+            for (s_, h, e) in S_DemandTuple
+            if s_ == s
+        )
+
+    setattr(
+        model,
+        CON_DEMANDUNMETCOSTPERSTAGE,
+        Constraint(getattr(model, SET_STAGE), rule=__rule_demand_unmet_cost_per_stage),
+    )
+
+
+def _con_demand_unmet_cost_total(model: Model) -> None:
     def __rule_demand_unmet_cost_total(m):
         return getattr(m, VAR_DEMANDUNMETCOSTTOTAL) == sum(
-            getattr(m, VAR_DEMANDUNMETCOST)[s, h, e] for (s, h, e) in S_DemandTuple
+            getattr(m, VAR_DEMANDUNMETCOSTPERSTAGE)[s] for s in getattr(m, SET_STAGE)
         )
 
     setattr(

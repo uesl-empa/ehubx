@@ -68,9 +68,16 @@ VAR_STORTECHFILLCOST: str = "V_StorTechFillCost"
 """Name of variable for the storage fill cost. If the time horizon is
 annualized, the fill is paid once per repetition of the horizon in a year"""
 
+VAR_STORTECHFILLCOSTPERSTAGE: str = "V_StorTechFillCostPerStage"
+"""Name of variable for the fill cost of non-cyclic storage in one stage s,
+i.e.; V_StorTechFillCost summed over all hubs h and techs x of the stage.
+Building block of V_StorTechFillCostTotal"""
+
 VAR_STORTECHFILLCOSTTOTAL: str = "V_StorTechFillCostTotal"
 """Name of variable for the total cost of pre-filled energy in non-cyclic
-storage"""
+storage, i.e.; V_StorTechFillCostPerStage summed over all stages s
+(unweighted)"""
+
 VAR_STORTECHCOSTOPEXOUT: str = "V_StorTechCostOpexOut"
 """Name of variable for OPEX from the outflow of one storage tech in one
 stage-hub-tech tuple (s, h, x), i.e.; summed over the time steps of the
@@ -132,9 +139,13 @@ its initial stored energy"""
 CON_STORTECHFILLCOST: str = "C_StorTechFillCost"
 """Name of constraint defining the per-tuple storage fill cost"""
 
+CON_STORTECHFILLCOSTPERSTAGE: str = "C_StorTechFillCostPerStage"
+"""Name of constraint setting the fill cost of non-cyclic storage per stage"""
+
 CON_STORTECHFILLCOSTTOTAL: str = "C_StorTechFillCostTotal"
 """Name of constraint setting the total fill cost of non-cyclic storage as the
-sum of the tech-specific fill costs"""
+sum of the per-stage fill costs"""
+
 CON_STORTECHCOSTOPEXOUT: str = "C_StorTechCostOpexOut"
 """Name of constraint calculating the OPEX costs for storage outflow"""
 
@@ -238,6 +249,12 @@ def _build_base(model: Model, system: EnergySystem) -> None:
         VAR_STORTECHFILLCOST,
         Var(getattr(model, SET_STORTECHTUPLE), within=NonNegativeReals),
     )
+    # [VAR] Fill cost per stage
+    setattr(
+        model,
+        VAR_STORTECHFILLCOSTPERSTAGE,
+        Var(getattr(model, SET_STAGE), within=NonNegativeReals),
+    )
     # [VAR] Total fill cost
     setattr(
         model,
@@ -279,6 +296,8 @@ def _build_base(model: Model, system: EnergySystem) -> None:
     _con_stor_tech_energy_final(model, stor_techs)
     # [CON] Per-tuple fill cost
     _con_stor_tech_fill_cost(model, system)
+    # [CON] Fill cost per stage
+    _con_stor_tech_fill_cost_per_stage(model)
     # [CON] Total fill cost
     _con_stor_tech_fill_cost_total(model)
 
@@ -579,11 +598,25 @@ def _con_stor_tech_energy_final(model: Model, stor_techs: StorageTechs) -> None:
     )
 
 
+def _con_stor_tech_fill_cost_per_stage(model: Model) -> None:
+    def __rule_fill_cost_per_stage(m, s):
+        return getattr(m, VAR_STORTECHFILLCOSTPERSTAGE)[s] == sum(
+            getattr(m, VAR_STORTECHFILLCOST)[s_, h, x]
+            for (s_, h, x) in getattr(m, SET_STORTECHTUPLE)
+            if s_ == s
+        )
+
+    setattr(
+        model,
+        CON_STORTECHFILLCOSTPERSTAGE,
+        Constraint(getattr(model, SET_STAGE), rule=__rule_fill_cost_per_stage),
+    )
+
+
 def _con_stor_tech_fill_cost_total(model: Model) -> None:
     def __rule_fill_cost_total(m):
         return getattr(m, VAR_STORTECHFILLCOSTTOTAL) == sum(
-            getattr(m, VAR_STORTECHFILLCOST)[s, h, x]
-            for (s, h, x) in getattr(m, SET_STORTECHTUPLE)
+            getattr(m, VAR_STORTECHFILLCOSTPERSTAGE)[s] for s in getattr(m, SET_STAGE)
         )
 
     setattr(model, CON_STORTECHFILLCOSTTOTAL, Constraint(rule=__rule_fill_cost_total))

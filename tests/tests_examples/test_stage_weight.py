@@ -13,6 +13,7 @@ from ehubx import EhubX, Glpk, ObjectiveType
 from ehubx.data.stage_data import StageId
 from ehubx.model import (
     conv_tech_model,
+    demand_model,
     energy_system_model,
     export_model,
     import_model,
@@ -46,11 +47,14 @@ PER_STAGE_COST_VARS = [
     (load_shifting_model.VAR_LOADSHIFTINGCOSTPERSTAGE, 1),
     (network_model.VAR_NETTECHCOSTPERSTAGE, 1),
     (energy_system_model.VAR_SYSTEMCOSTCO2PENALTYPERSTAGE, 1),
+    (demand_model.VAR_DEMANDUNMETCOSTPERSTAGE, 1),
+    (stor_tech_model.VAR_STORTECHFILLCOSTPERSTAGE, 1),
 ]
 
 
-def _solve_stage_weight_model(stage_weights=None):
-    """Build and solve the two-stage test model with the given stage weights"""
+def _build_stage_weight_model(stage_weights=None) -> EhubX:
+    """Build (without solving) the two-stage test model with the given stage
+    weights"""
     init_tmp_model(DIRNAME_STAGEWEIGHTMODEL)
     ehubx = EhubX()
     ehubx.model_dir_path = DIRNAME_TMPTESTMODEL
@@ -63,6 +67,12 @@ def _solve_stage_weight_model(stage_weights=None):
                 StageId(stage_id_str), stage_weight
             )
     ehubx.build()
+    return ehubx
+
+
+def _solve_stage_weight_model(stage_weights=None):
+    """Build and solve the two-stage test model with the given stage weights"""
+    ehubx = _build_stage_weight_model(stage_weights)
     ehubx.set_solver(Glpk())
     ehubx.solve_single_obj(obj_type=ObjectiveType.COST)
     return ehubx._model
@@ -150,6 +160,27 @@ def test_system_cost_per_stage_sums_up_the_submodules():
             for var_name, sign in PER_STAGE_COST_VARS
         )
         assert _cost_per_stage(model, s) == pytest.approx(submodule_costs)
+
+
+def test_autonomy_costs_enter_the_system_cost_per_stage():
+    # The unmet demand penalty and the fill cost of non-cyclic storage are
+    # costs of a specific stage. They have to enter the system cost through
+    # the per-stage system cost, so that the stage weight applies to them,
+    # and not as unweighted totals added next to the weighted average. Checked
+    # on the built constraints because unmet demand only occurs under the
+    # autonomy objective, and this model has no storage
+    model = _build_stage_weight_model({"S1": 1, "S2": 3})._model
+
+    for s in getattr(model, "S_Stage"):
+        per_stage_body = str(
+            getattr(model, energy_system_model.CON_SYSTEMCOSTPERSTAGE)[s].body
+        )
+        assert f"{demand_model.VAR_DEMANDUNMETCOSTPERSTAGE}[{s}]" in per_stage_body
+        assert f"{stor_tech_model.VAR_STORTECHFILLCOSTPERSTAGE}[{s}]" in per_stage_body
+
+    total_body = str(getattr(model, energy_system_model.CON_SYSTEMCOSTTOTAL).body)
+    assert demand_model.VAR_DEMANDUNMETCOSTTOTAL not in total_body
+    assert stor_tech_model.VAR_STORTECHFILLCOSTTOTAL not in total_body
 
 
 def test_single_stage_cost_is_unaffected_by_stage_weights():

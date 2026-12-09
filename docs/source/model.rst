@@ -229,11 +229,11 @@ Unmet demand is penalized with the parameter :math:`demand\_unmet\_penalty` from
 
 :raw-math:`\begin{align*} \mathcal{V}_{DemandUnmetCost}[s,h,e] = \sum\limits_{t \in \mathcal{S}_{Time}} weight[s,t] \cdot demand\_unmet\_penalty[s,h,e] \cdot \mathcal{V}_{DemandUnmet}[s,h,e,t] \quad \forall (s,h,e) \in \mathcal{S}_{DemandTuple} \end{align*}`
 
-Like every other operating cost, it is summed with the time step :ref:`weights <weight>`, so it is scaled to a full year together with them if the parameter :code:`annualize_horizon` is set. If no penalty is defined for a tuple, it defaults to :math:`0` and unmet demand is free of charge. The costs are bundled in the fixed variable
+Like every other operating cost, it is summed with the time step :ref:`weights <weight>`, so it is scaled to a full year together with them if the parameter :code:`annualize_horizon` is set. If no penalty is defined for a tuple, it defaults to :math:`0` and unmet demand is free of charge. The costs are bundled per stage and then summed over all stages:
 
-:raw-math:`\begin{align*} \mathcal{V}_{DemandUnmetCostTotal} = \sum\limits_{(s,h,e) \in \mathcal{S}_{DemandTuple}} \mathcal{V}_{DemandUnmetCost}[s,h,e] \end{align*}`
+:raw-math:`\begin{align*} \mathcal{V}_{DemandUnmetCostPerStage}: \mathcal{S}_{Stage} &\to \mathbb{R}, \\ \mathcal{V}_{DemandUnmetCostPerStage}[s] &= \sum\limits_{\substack{(s', h, e) \in \mathcal{S}_{DemandTuple} \\ s'=s}} \mathcal{V}_{DemandUnmetCost}[s', h, e] \\ \mathcal{V}_{DemandUnmetCostTotal} &\in \mathbb{R}, \\ \mathcal{V}_{DemandUnmetCostTotal} &= \sum\limits_{s \in \mathcal{S}_{Stage}} \mathcal{V}_{DemandUnmetCostPerStage}[s] \end{align*}`
 
-which is part of the system cost in the :ref:`energy system model<energy_system_model>`.
+The per-stage cost is part of the system cost of its stage in the :ref:`energy system model<energy_system_model>`, so it is weighted with the :ref:`stage weight <stage_weight>` like all other costs of that stage.
 
 
 
@@ -716,11 +716,11 @@ where :math:`f_{ann}` is the annualization factor (see :code:`annualize_horizon`
 * If :math:`soc\_init[h, x]` is finite, the initial energy is fixed by the constraint above to :math:`soc\_init[h, x]` times the installed capacity in the first stage, so the fill cost grows proportionally to that capacity. If :math:`soc\_init[h, x]` is infinite, the optimizer chooses the initial energy and weighs the fill cost against its benefit.
 * The fill cost only enters the system cost. The initial energy itself does not cause any CO2 emissions in the model.
 
-All fill costs are bundled in the fixed variable
+The fill costs are bundled per stage and then summed over all stages:
 
-:raw-math:`\begin{align*} \mathcal{V}_{StorTechFillCostTotal} = \sum\limits_{(s, h, x) \in \mathcal{S}_{StorTechTuple}} \mathcal{V}_{StorTechFillCost}[s, h, x] \end{align*}`
+:raw-math:`\begin{align*} \mathcal{V}_{StorTechFillCostPerStage}: \mathcal{S}_{Stage} &\to \mathbb{R}, \\ \mathcal{V}_{StorTechFillCostPerStage}[s] &= \sum\limits_{\substack{(s', h, x) \in \mathcal{S}_{StorTechTuple} \\ s'=s}} \mathcal{V}_{StorTechFillCost}[s', h, x] \\ \mathcal{V}_{StorTechFillCostTotal} &\in \mathbb{R}, \\ \mathcal{V}_{StorTechFillCostTotal} &= \sum\limits_{s \in \mathcal{S}_{Stage}} \mathcal{V}_{StorTechFillCostPerStage}[s] \end{align*}`
 
-which is part of the system cost in the :ref:`energy system model<energy_system_model>`.
+The per-stage fill cost is part of the system cost of its stage in the :ref:`energy system model<energy_system_model>`, so it is weighted with the :ref:`stage weight <stage_weight>` like all other costs of that stage.
 
 
 .. _ebm_model:
@@ -1407,7 +1407,7 @@ Finally, when CO2 emissions are to be chosen as an objective function, they need
 
 Moving from system CO2 emissions to system costs, these are first collected per stage. Every submodule provides its own per-stage cost variable, and the CO2 penalty of the stage is added on top:
 
-:raw-math:`\begin{align*} \mathcal{V}_{SystemCostPerStage}: \mathcal{S}_{Stage} &\to \mathbb{R}, \\ \mathcal{V}_{SystemCostPerStage}[s] =~ &\mathcal{V}_{TechCostPerStage}[s] + \mathcal{V}_{ConvTechCostPerStage}[s] + \mathcal{V}_{StorTechCostPerStage}[s] + \mathcal{V}_{ImpCostPerStage}[s] - \mathcal{V}_{ExpProfitPerStage}[s] \\ &~ + \mathcal{V}_{LoadSheddingCostPerStage}[s] + \mathcal{V}_{LoadShiftingCostPerStage}[s] + \mathcal{V}_{NetTechCostPerStage}[s] + \mathcal{V}_{SystemCostCo2PenaltyPerStage}[s] \end{align*}`
+:raw-math:`\begin{align*} \mathcal{V}_{SystemCostPerStage}: \mathcal{S}_{Stage} &\to \mathbb{R}, \\ \mathcal{V}_{SystemCostPerStage}[s] =~ &\mathcal{V}_{TechCostPerStage}[s] + \mathcal{V}_{ConvTechCostPerStage}[s] + \mathcal{V}_{StorTechCostPerStage}[s] + \mathcal{V}_{ImpCostPerStage}[s] - \mathcal{V}_{ExpProfitPerStage}[s] \\ &~ + \mathcal{V}_{LoadSheddingCostPerStage}[s] + \mathcal{V}_{LoadShiftingCostPerStage}[s] + \mathcal{V}_{NetTechCostPerStage}[s] + \mathcal{V}_{SystemCostCo2PenaltyPerStage}[s] \\ &~ + \mathcal{V}_{DemandUnmetCostPerStage}[s] + \mathcal{V}_{StorTechFillCostPerStage}[s] \end{align*}`
 
 These are the actual costs that a stage incurs. The total cost variables of the submodules, such as :math:`\mathcal{V}_{TechCostTotal}`, are the sums of their respective per-stage variables over all stages and are likewise unweighted actual costs.
 
@@ -1415,7 +1415,7 @@ The per-stage costs are then combined into the overall system cost using the par
 
 :raw-math:`\begin{align*} \mathcal{V}_{SystemCost} \in \mathbb{R}, \quad \left( \sum\limits_{s \in \mathcal{S}{Stage}} stage\_weight[s] \right) \cdot \mathcal{V}_{SystemCost} = \sum\limits_{s \in \mathcal{S}{Stage}} stage\_weight[s] \cdot \mathcal{V}_{SystemCostPerStage}[s] \end{align*}`
 
-The system cost is therefore the *weighted average* of the per-stage costs rather than their sum. Since all costs in ehubX are annualized, this keeps the system cost an annual cost that is independent of how many stages a model has: two identical stages produce the same system cost as a single one. Dividing by the sum of the stage weights also means that only the ratios between them matter, not their magnitude. With the default weights, the system cost is the plain average over all stages. Note that the weight of a stage applies to all of its costs alike, including its CO2 penalty, which is therefore weighted independently of the value of :math:`co2\_price`.
+The system cost is therefore the *weighted average* of the per-stage costs rather than their sum. Capacity-related costs are annual by construction, and so are operating costs as long as the time horizon spans a full year or is :ref:`annualized <annualize_horizon>`; the average therefore keeps the system cost an annual cost that is independent of how many stages a model has: two identical stages produce the same system cost as a single one. Dividing by the sum of the stage weights also means that only the ratios between them matter, not their magnitude. With the default weights, the system cost is the plain average over all stages. Note that the weight of a stage applies to all of its costs alike, including its CO2 penalty, which is therefore weighted independently of the value of :math:`co2\_price`, as well as its unmet demand penalty and the fill cost of its non-cyclic storage technologies.
 
 This variable is a possible objective function of the system alongside the CO2 total emissions.
 

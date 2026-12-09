@@ -69,8 +69,9 @@ V_SystemCostCo2PenaltyPerStage summed over all stages s (unweighted)"""
 
 VAR_SYSTEMCOSTPERSTAGE: str = "V_SystemCostPerStage"
 """Name of variable for the system-wide costs of one stage s, i.e.; the
-per-stage costs of all submodules plus the CO2 penalty of that stage. These
-are actual (unweighted) costs, unlike V_SystemCost"""
+per-stage costs of all submodules (including the unmet demand penalty and the
+fill cost of non-cyclic storage) plus the CO2 penalty of that stage. These are
+actual (unweighted) costs, unlike V_SystemCost"""
 
 VAR_SYSTEMCOST: str = "V_SystemCost"
 """Name of variable for the system-wide costs that are optimized, i.e.; the
@@ -381,6 +382,14 @@ def _con_system_cost_per_stage(model: Model) -> None:
         )[s]
         # CO2 penalty cost
         system_cost_per_stage += getattr(model, VAR_SYSTEMCOSTCO2PENALTYPERSTAGE)[s]
+        # Unmet demand penalty cost
+        system_cost_per_stage += getattr(
+            model, demand_model.VAR_DEMANDUNMETCOSTPERSTAGE
+        )[s]
+        # Fill cost of non-cyclic storage
+        system_cost_per_stage += getattr(
+            model, stor_tech_model.VAR_STORTECHFILLCOSTPERSTAGE
+        )[s]
         # Set system cost of this stage
         return getattr(model, VAR_SYSTEMCOSTPERSTAGE)[s] == system_cost_per_stage
 
@@ -407,13 +416,6 @@ def _con_system_cost(model: Model, stages: Stages) -> None:
             stage_weights[s] * getattr(model, VAR_SYSTEMCOSTPERSTAGE)[s]
             for s in getattr(model, stage_model.SET_STAGE)
         )
-        ## Autonomy-module costs are not yet decomposed per stage (added on github main
-        ## after the resilience_extension had branched out. They enter unweighted.
-        # Unmet demand penalty cost
-        system_cost_weighted += getattr(model, demand_model.VAR_DEMANDUNMETCOSTTOTAL)
-        # Storage fill cost (pre filled energy in non-cyclic storage)
-        system_cost_weighted += getattr(model, stor_tech_model.VAR_STORTECHFILLCOSTTOTAL)
-
         # Set system cost as the weighted average over the stages. Dividing by
         # the sum of the stage weights keeps the system cost an annual cost,
         # independent of the number of stages and of the scale of the weights
