@@ -519,6 +519,14 @@ demands.yaml
     :language: ruby
     :caption: *demand_profiles.csv*: Time series file for demand profiles.
 
+**Unmet demand parameters**
+
+* **demand_unmet_penalties** (*optional, default=[]*): List of penalties for unmet demand in the :ref:`demand model <demand_model>`. Unmet demand is only possible in stages where *autonomy_allow_unmet_demand* is set in :ref:`stages.yaml<stages_yaml>`, and only when the autonomy is one of the optimization objectives. The penalty applies to both demand-profiles and demand-sums. Each (stage, hub, EC) tuple may occur in at most one entry.
+* **stages** (*mandatory*): List of stage ids for which the penalty is defined. Can also be a single stage id.
+* **hubs** (*mandatory*): List of hub ids for which the penalty is defined. Can also be a single hub id.
+* **ec** (*mandatory*): EC id for which the penalty is defined.
+* **demand_unmet_penalty** (*mandatory, [CHF/ec]*): Cost per amount of unmet demand energy for the above stages, hubs and EC. The resulting cost is summed over the time horizon like every other operating cost (or over a full year if :code:`annualize_horizon` is set in :ref:`stages.yaml<stages_yaml>`). Tuples without an entry are not penalized, i.e.; their unmet demand is free of charge.
+
 **Load shedding parameters**
 
 * **load_shedding** (*optional, default={}*): Dictionary with parameters for the :ref:`load shedding model <loadshedding_model>`.
