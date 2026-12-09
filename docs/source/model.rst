@@ -297,7 +297,7 @@ These are connected to the main load shifting variable via the constraint
 
 :raw-math:`$$ \mathcal{V}_{LoadShifting}[s, h, e, t] = \mathcal{V}_{LoadShiftingAbove}[s, h, e, t] - \mathcal{V}_{LoadShiftingBelow}[s, h, e, t] $$`
 
-In a precise formulation, we would usually be forced to introduce an additional binary variable that tracks whether :math:`\mathcal{V}_{LoadShifting}` is positive or negative, allowing only one of the variables :math:`\mathcal{V}_{LoadShiftingAbove}` and :math:`\mathcal{V}_{LoadShiftingBelow}` to take nonzero values at a time. However, this would drastically increase the complexity of the model by the presence of a time-dependent binary variable. Instead, we rely on the fact that if certain costs (i.e.; the *energy costs* introduced below) are associated with the the above and below variables, an optimal solution will always try to avoid situations where both variables take nonzero values simulteneously. For example, take the case of :math:`\mathcal{V}_{LoadShifting}[s, h, e, t] = 3` which could be comprised of the following two value pairs for the sub-variables:
+In a precise formulation, we would usually be forced to introduce an additional binary variable that tracks whether :math:`\mathcal{V}_{LoadShifting}` is positive or negative, allowing only one of the variables :math:`\mathcal{V}_{LoadShiftingAbove}` and :math:`\mathcal{V}_{LoadShiftingBelow}` to take nonzero values at a time. However, this would drastically increase the complexity of the model by the presence of a time-dependent binary variable. Instead, we rely on the fact that if certain costs (i.e.; the *energy costs* introduced below) are associated with the the above and below variables, an optimal solution will always try to avoid situations where both variables take nonzero values simultaneously. For example, take the case of :math:`\mathcal{V}_{LoadShifting}[s, h, e, t] = 3` which could be comprised of the following two value pairs for the sub-variables:
 
 a) :math:`\mathcal{V}_{LoadShiftingAbove}[s, h, e, t] = 5` and :math:`\mathcal{V}_{LoadShiftingBelow}[s, h, e, t] = 2`
 b) :math:`\mathcal{V}_{LoadShiftingAbove}[s, h, e, t] = 3` and :math:`\mathcal{V}_{LoadShiftingBelow}[s, h, e, t] = 0`
@@ -679,6 +679,27 @@ For a final consideration, the energy storage level is currently able to 'start'
 
 Here, :math:`s_0 \in \mathcal{S}_{Stage}` is the *first* stage in the model, i.e.; the one with the smallest :math:`start\_year`, and :math:`t_{h,0} \in \mathcal{S}_{TimeHorizon}` is the initial horizon time step. Note that regardless of whether an initial energy level is set in the first stage, the model has to maintain the same initial storage level across all stages.
 
+**Simultaneous charging and discharging**
+
+It has to be mentioned at this point that the chosen storage formulation would allow for simultaneous inflow and outflow from the storage technology (i.e.; :math:`\mathcal{V}_{StorTechInflow}[s, h, x, t] > 0` and :math:`\mathcal{V}_{StorTechOutflow}[s, h, x, t] > 0`). It is generally possible to avoid this by introducing a time-dependent binary variable which monitors whether a charging or discharging process is taking place at the current time step. However, this drastically increases the complexity of the resulting MILP problem which is why ehubX decides to avoid this. Instead, we rely on the fact that if certain costs are associated with the flow variables, an optimal solution will always try to avoid situations where both variables take nonzero values simultaneously. For example, take the case of :math:`\mathcal{V}_{StorTechOutflow} - \mathcal{V}_{StorTechInflow} = 3` which could be comprised of the following two value pairs for the sub-variables:
+
+a) :math:`\mathcal{V}_{StorTechOutflow}[s, h, e, t] = 5` and :math:`\mathcal{V}_{StorTechInflow}[s, h, e, t] = 2`
+b) :math:`\mathcal{V}_{StorTechOutflow}[s, h, e, t] = 3` and :math:`\mathcal{V}_{StorTechInflow}[s, h, e, t] = 0`
+
+If obtaining an amount of the ec :math:`e` is associated with certain cost within the energy system (e.g.; through costs in the :ref:`import model<import_model>`) and either the parameters :math:`in\_eff[s, x]` or :math:`out\_eff[s, x]` are smaller than 1, it will be undesirable from a mathematical perspective to operate the storage technology more than necessary, meaning the case b) above would be preferred to a). A similar reasoning as the one employed here is used in the :ref:`load shifting model<loadshifting_model>` for the variables :math:`\mathcal{V}_{LoadShiftingAbove}` and :math:`\mathcal{V}_{LoadShiftingBelow}`.
+
+**Operating costs**
+
+Like the conversion technology model, the storage technology model has its own cost concept in addition to the costs defined in the :ref:`tech model<tech_model>`, namely OPEX costs that arise proportionally to the amount of energy that is being discharged from the storage technologies. The calculation of these costs uses the cost parameter :math:`opex\_per\_energy` from :ref:`techs.yaml<techs_yaml>`:
+
+:raw-math:`\begin{align*} \mathcal{V}_{StorTechCostOpexOut}&: \mathcal{S}_{StorTechTuple} \to \mathbb{R}, \\ \mathcal{V}_{StorTechCostOpexOut}[s, h, x] &= opex\_per\_energy[s, x] \cdot \sum\limits_{t \in \mathcal{S}_{Time}} weight[s, t] \cdot \mathcal{V}_{StorTechOutflow}[s, h, x, t] \end{align*}`
+
+Note that these costs are charged on the storage technology's outflow only, mirroring the way the :ref:`conversion model<conversion_model>` charges the output of its main output carrier. Since they are charged per unit of discharged energy, they are also one of the flow costs that discourage simultaneous charging and discharging (see above): in case a) of the example, the storage technology pays for 5 units of outflow instead of 3, so a positive :math:`opex\_per\_energy` makes case b) cheaper even if obtaining the ec is free and both efficiencies are 1. These OPEX costs are bundled into a single variable for convenient use outside of the storage module (the fill cost of non-cyclic storage, below, is bundled separately):
+
+:raw-math:`\begin{align*} \mathcal{V}_{StorTechCostTotal} &\in \mathbb{R}, \\ \mathcal{V}_{StorTechCostTotal} &= \sum\limits_{(s, h, x) \in \mathcal{S}_{StorTechTuple}} \mathcal{V}_{StorTechCostOpexOut}[s, h, x] \end{align*}`
+
+**Fill cost of non-cyclic storage**
+
 In a cyclic storage technology, the initial energy is recovered by the end of the time horizon, so it does not have to be paid for. A non-cyclic storage technology, however, may use its initial energy without recharging it. To keep the model from obtaining this energy for free, every non-cyclic storage technology has to pay for its initial energy in every stage at the price :math:`fill\_price[h, x]` from :ref:`hubs.yaml<hubs_yaml>`. This *fill cost* is given by
 
 :raw-math:`\begin{align*} \mathcal{V}_{StorTechFillCost}[s, h, x] = \left \{ \begin{array}{rl} 0, &\text{if } cyclic[h, x] \\ f_{ann} \cdot fill\_price[h, x] \cdot \mathcal{V}_{StorTechEnergy}[s, h, x, t_{h,0}], &\text{else} \end{array} \right . \end{align*}`
@@ -694,13 +715,6 @@ All fill costs are bundled in the fixed variable
 :raw-math:`\begin{align*} \mathcal{V}_{StorTechFillCostTotal} = \sum\limits_{(s, h, x) \in \mathcal{S}_{StorTechTuple}} \mathcal{V}_{StorTechFillCost}[s, h, x] \end{align*}`
 
 which is part of the system cost in the :ref:`energy system model<energy_system_model>`.
-
-It has to be mentioned at this point that the chosen storage formulation would allow for simultaneous inflow and outflow from the storage technology (i.e.; :math:`mathcal{V}_{StorTechInflow}[s, h, x, t] > 0` and :math:`mathcal{V}_{StorTechOutflow}[s, h, x, t] > 0`). It is generally possible to avoid this by introducing a time-dependent binary variable which monitors whether a charging or discharing process is taking place at the current time step. However, this drastically increases the complexity of the resulting MILP problem which is why ehubX decides to avoid this. Instead, we rely on the fact that if certain costs are associated with the flow variables, an optimal solution will always try to avoid situations where both variables take nonzero values simulteneously. For example, take the case of :math:`\mathcal{V}_{StorTechOutflow} - \mathcal{V}_{StorTechInflow} = 3` which could be comprised of the following two value pairs for the sub-variables:
-
-a) :math:`\mathcal{V}_{StorTechOutflow}[s, h, e, t] = 5` and :math:`\mathcal{V}_{StorTechInflow}[s, h, e, t] = 2`
-b) :math:`\mathcal{V}_{StorTechOutflow}[s, h, e, t] = 3` and :math:`\mathcal{V}_{StorTechInflow}[s, h, e, t] = 0`
-
-If obtaining an amount of the ec :math:`e` is associated with certain cost within the energy system (e.g.; through costs in the :ref:`import model<import_model>`) and either the parameters :math:`in\_eff[s, x]` or :math:`out\_eff[s, x]` are smaller than 1, it will be undesirable from a mathematical perspective to operate the storage technology more than necessary, meaning the case b) above would be preferred to a). A similar reasoning as the one employed here is used in the :ref:`load shifting model<loadshifting_model>` for the variables :math:`\mathcal{V}_{LoadShiftingAbove}` and :math:`\mathcal{V}_{LoadShiftingBelow}`.
 
 
 .. _ebm_model:
@@ -1385,7 +1399,7 @@ Finally, when CO2 emissions are to be chosen as an objective function, they need
 
 Moving from system CO2 emissions to system costs, these are collected in a similar global variable
 
-:raw-math:`\begin{align*} \mathcal{V}_{SystemCost} \in~ &\mathbb{R}, \\ \mathcal{V}_{SystemCost} =~ &\mathcal{V}_{TechCostTotal} + \mathcal{V}_{ConvTechCostTotal} + \mathcal{V}_{ImpCostTotal} - \mathcal{V}_{ExpProfitTotal} \\ &~ + \mathcal{V}_{LoadSheddingCostTotal} + \mathcal{V}_{LoadShiftingCostTotal} + \mathcal{V}_{NetTechCostTotal} + \mathcal{V}_{SystemCostCo2Penalty} \\ &~ + \mathcal{V}_{DemandUnmetCostTotal} + \mathcal{V}_{StorTechFillCostTotal} \end{align*}`
+:raw-math:`\begin{align*} \mathcal{V}_{SystemCost} \in~ &\mathbb{R}, \\ \mathcal{V}_{SystemCost} =~ &\mathcal{V}_{TechCostTotal} + \mathcal{V}_{ConvTechCostTotal} + \mathcal{V}_{StorTechCostTotal} + \mathcal{V}_{ImpCostTotal} - \mathcal{V}_{ExpProfitTotal} \\ &~ + \mathcal{V}_{LoadSheddingCostTotal} + \mathcal{V}_{LoadShiftingCostTotal} + \mathcal{V}_{NetTechCostTotal} + \mathcal{V}_{SystemCostCo2Penalty} \\ &~ + \mathcal{V}_{DemandUnmetCostTotal} + \mathcal{V}_{StorTechFillCostTotal} \end{align*}`
 
 This variable is a possible objective function of the system alongside the CO2 total emissions.
 
