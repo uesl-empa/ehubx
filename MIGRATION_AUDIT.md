@@ -35,7 +35,7 @@ disappear when GitLab is archived. That is a one-way door.
 | 2 | Inventory all branches, ask each owner port-or-drop | nothing — **do now, in parallel** | not started |
 | 3 | Close the snapshot drift (see below) | step 1 | not started |
 | 4 | Port `Autonomy_module` | steps 1–2, coordinate with author | **done** — squash-merged as #17 (`f331ee4`) |
-| 5 | Port remaining live branches (stochastic, resilience) | step 4 | not started — `wind-module-port` is next, see below |
+| 5 | Port remaining live branches (stochastic) | step 4 | not started — `wind-module-port` is next, see below. Resilience: no port needed, already rebased onto `main` and being merged as individual PRs (@GiacomoPareschiEMPA)| 
 | 6 | Triage dormant branches; archive GitLab | step 2 | not started |
 
 Step 1 comes first because it widened `get_ec_model_unit()` from 3 to 6
