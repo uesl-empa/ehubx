@@ -573,6 +573,10 @@ Then add a CHANGELOG entry and publish a GitHub Release tagged `2.4.0`
 - [ ] Remove the duplicated `co2_per_in` parsing from `tech_parser` (restores
       #11's decision; see [§9](#9-autonomy-module-port-17)).
 - [ ] Document the `co2_per_in` input parameter — absent from `docs/` entirely.
+- [ ] Make the autonomy Big-M fallback visible and data-derived: warn once per
+      (stage, hub, ec) on the console, derive the bound from heuristic limits
+      before using `1e6`, and expose strict mode as a setting. Apply to both
+      cross-import and cross-export; see [§9](#9-autonomy-module-port-17).
 - [ ] Ask an admin to enable merge commits alongside squash.
 - [ ] Decide whether to port `.devcontainer/` and `.vscode/` from GitLab.
 - [ ] Triage the ~30 remaining GitLab feature branches (ATES, wind, currency
