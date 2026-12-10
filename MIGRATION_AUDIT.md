@@ -507,8 +507,30 @@ permanently.
   recomputed per timestep despite not depending on it.
 - **Unreachable guard** — the `enabled`-gated check in `set_autonomy_enabled`
   cannot fail as currently called.
-- **Silent Big-M fallback** — when no finite bound exists,
-  `DEF_AUT_BIGM_FALLBACK = 1e6` is applied with only a log-file warning.
+- **Silent Big-M fallback** (`autonomy_model.py`, cross-import and
+  cross-export gating). The Big-M is taken from the import/export `max`
+  profile or from `sum_max / weight`. If neither is finite, it falls back to
+  `DEF_AUT_BIGM_FALLBACK = 1e6` and logs a warning to `ehubX.log` only, with
+  nothing on the console. This can affect results:
+  - **Leakage while "alive".** With an integrality tolerance of ~1e-5, a Big-M
+    of 1e6 allows ~10 units of cross-import or cross-export per timestep while
+    the binary still counts as autonomous, so reported autonomy can be
+    optimistic.
+  - **Weak relaxation.** A Big-M orders of magnitude above real flows makes
+    the MILP slower to solve and numerically fragile.
+  - **Unit-dependent.** 1e6 is in model units, so the same fallback is huge in
+    kW and modest in W.
+  - **Hard to notice.** The warning goes to the log file only, is repeated for
+    every (stage, hub, ec, t), and `DEF_AUT_BIGM_STRICT` (which would raise
+    instead) is a module constant that users cannot set.
+
+  Suggested fix, applied to both the import and export functions:
+  1. Warn once per (stage, hub, ec), on the console as well as the log file,
+     using `logging.log_warning`.
+  2. Before falling back to 1e6, derive a bound from the data, e.g. the
+     heuristic limits already used for conversion techs
+     (`system.get_heur_limit_max_sum_out`), divided by the timestep weight.
+  3. Expose strict mode as a user setting rather than a module constant.
 
 ---
 
