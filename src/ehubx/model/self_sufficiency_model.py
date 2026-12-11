@@ -8,6 +8,7 @@ import numpy as np
 from pyomo.core import Binary, Constraint, Model, NonNegativeReals, Param, Set, Var
 
 from ehubx.core import logging
+from ehubx.core.common import MULT_HEUR_SUM_LIMIT_FROM_DEMAND
 from ehubx.data.conv_tech_data import ConversionTechs
 from ehubx.data.demand_data import Demands
 from ehubx.data.ec_data import EcId, Ecs, ImpExpType
@@ -478,14 +479,14 @@ def _con_self_sufficiency_self_sufficiency_linearized(
             max_imp_internal += max_imp_tuple
 
     if infinite_imp_cross:
-        # If an infinite output was found, set max_imp_internal to
-        # 100 * total sum of demand. Assuming model.V_DemandSupply is a Pyomo
-        # variable for demand
-        max_imp_cross = 100 * (
+        # If an infinite output was found, set max_imp_cross to
+        # MULT_HEUR_SUM_LIMIT_FROM_DEMAND * total sum of weighted demand, the
+        # same heuristic that EnergySystem._calc_heur_limits applies per tuple
+        max_imp_cross = MULT_HEUR_SUM_LIMIT_FROM_DEMAND * (
             sum(demand_sum_per_ts.values()) if demand_sum_per_ts else 0
         )
         logging.log_warning(
-            "Set max_imp_cross to 100 * total demand"
+            f"Set max_imp_cross to {MULT_HEUR_SUM_LIMIT_FROM_DEMAND} * total demand"
             f" due to infinite output: {max_imp_cross}",
             module=LOG_MODULE_STR,
         )
@@ -536,13 +537,13 @@ def _con_self_sufficiency_self_sufficiency_linearized(
 
     if infinite_imp_internal:
         # If an infinite output was found, set max_imp_internal to
-        # 100 * total sum of demand. Assuming model.V_DemandSupply is a Pyomo
-        # variable for demand
-        max_imp_internal = 100 * (
+        # MULT_HEUR_SUM_LIMIT_FROM_DEMAND * total sum of weighted demand, the
+        # same heuristic that EnergySystem._calc_heur_limits applies per tuple
+        max_imp_internal = MULT_HEUR_SUM_LIMIT_FROM_DEMAND * (
             sum(demand_sum_per_ts.values()) if demand_sum_per_ts else 0
         )
         logging.log_warning(
-            "Set max_imp_internal to 100 * total demand "
+            f"Set max_imp_internal to {MULT_HEUR_SUM_LIMIT_FROM_DEMAND} * total demand "
             f"due to infinite output: {max_imp_internal}",
             module=LOG_MODULE_STR,
         )
