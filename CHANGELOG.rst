@@ -1,6 +1,11 @@
 Changelog
 ==========
 
+**Unreleased**
+------------------------
+- Added the wind module: wind groups, terrains with roughness-based height extrapolation and turbulence intensity, power-curve interpolation, area limits, terrain-specific cost multipliers, and ``examples/wind_demo``.
+- Result files (all except ``opt_vars.csv``) now include ``Wind Group`` and ``Terrain`` columns (two header rows in time-series files).
+
 **2.3.1** (26.07.2026)
 ------------------------
 - Automated PyPI release workflow using GitHub actions. Releases will trigger a build of the package and upload it to PyPI.
