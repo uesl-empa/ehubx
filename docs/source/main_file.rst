@@ -249,6 +249,8 @@ HiGHS is a free, open-source solver that needs neither a separate installation n
 
 HiGHS does not stop on an unknown option name: a misspelled option only prints an error line in the solver output and is then ignored. HiGHS may also warn that a model is badly scaled, meaning that it contains very large or very small coefficients. This warning does not stop the solve, but it can explain slow solving or numerical inaccuracies.
 
+HiGHS fixes its number of threads at the first solve in a Python process. Setting :code:`threads` to a different value later in the same process (e.g. in a Jupyter notebook) makes the next solve fail with termination condition "unknown"; restart the Python process to change it.
+
 
 .. _single_objective_solving:
 
