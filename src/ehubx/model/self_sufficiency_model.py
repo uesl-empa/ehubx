@@ -276,7 +276,7 @@ def _con_self_sufficiency_imp_internal(
                 continue
             # Add output of conv_tech to internal imports
             imp_internal += sum(
-                times.get_weight(s, TimeId(t))
+                times.get_weight(StageId(s), TimeId(t))
                 * getattr(model, VAR_CONVTECHOUT)[s, h, x, e_out.key, t]
                 for t in getattr(model, SET_TIME)
             )
@@ -392,7 +392,8 @@ def _con_self_sufficiency_self_sufficiency_linearized(
     infinite_imp_internal: Binary = False
 
     demand_sum_per_ts = {
-        (s, t): sum(
+        (s, t): times.get_weight(s, t)
+        * sum(
             [
                 demands.get_demand_profile(s2, h, e)
                 .get_value(t)
