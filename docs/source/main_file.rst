@@ -160,6 +160,10 @@ The second ROM method is more sophisticated and utilizes the `tsam <https://tsam
 * The number of regular (non-extreme) clusters is :code:`num_ts_target`, raised to at least twice the number of time series in the stage with the most time series. The total number of clustered time steps adds the largest number of extreme periods among all stages. All stages share this number of clustered time steps; stages with fewer extreme periods receive more regular clusters instead.
 * If the total number of clustered time steps would not be smaller than the number of horizon time steps, no clustering is performed and the full-order model is kept.
 
+.. note::
+
+    Extreme periods keep the peak of each time series, but not the hours just below it. Capacities sized with a ROM can therefore be slightly too small. If you use a ROM to size peak capacity (for example heating or cooling), use at least about 384 clustered time steps, or add a safety margin to the sized capacity. In the ROM clustering investigation, the extra cost of operating capacities sized with 96 or more clustered time steps was at most about 1.3 %.
+
 These time steps are then taken as the set :math:`\mathcal{V}_{Time}`, while the original time steps remain as horizon time steps :math:`\mathcal{V}_{TimeHorizon}` (see also the :ref:`times model <times_model>`). As a result, most input series and time-dependent variables will now depend on the smaller set :math:`\mathcal{V}_{Time}` instead of :math:`\mathcal{V}_{TimeHorizon}`, thereby greatly reducing the complexity of the model. Each clustered time step receives a :ref:`weight <weight>` equal to the size of its cluster, so that the weighted sums of the reduced model reproduce the totals of the full horizon. The :ref:`annualization <annualize_horizon>` of the horizon acts on top of these weights and can be combined with clustering.
 
 
