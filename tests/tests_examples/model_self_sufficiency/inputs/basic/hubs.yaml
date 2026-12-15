@@ -1,0 +1,14 @@
+tech_lists:
+- tech_list_id: TL1
+  techs: [XConv]
+
+hubs:
+# XConv deliberately has no 'out_sum_max': its summed output is then unbounded,
+# which is what makes the linearization fall back to a demand-derived domain
+# bound for V_SelfSufficiencyImpInternal
+- hub_id: H1
+  allowed_tech_lists: TL1
+  techs:
+  - tech_id: XConv
+    tech_params:
+      cap_max: 20 kW
