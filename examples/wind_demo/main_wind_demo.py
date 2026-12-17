@@ -16,7 +16,7 @@ from ehubx import EhubX, Glpk, ObjectiveType, RomMethod, RomSettings
 # - Three turbine types: Enercon E-82 (2.3 MW, pasture only), Vestas V112
 #   (3.45 MW) and Enercon E-138 (4.26 MW).
 #
-# The full year (8760 h) is reduced to about 50 representative hours with TSAM
+# The full year (8760 h) is reduced to about 390 representative hours with TSAM
 # clustering, which solves in seconds and stays within a few percent of the
 # full-year result. Input sources and assumptions: see README.md.
 
@@ -26,7 +26,9 @@ if __name__ == "__main__":
     ehubx.parse()
     # Reduce the year to representative hours (remove this line to solve the
     # full year, which takes a few minutes with GLPK)
-    ehubx.rom(rom_settings=RomSettings(method=RomMethod.CLUSTER_TSAM, num_ts_target=50))
+    ehubx.rom(
+        rom_settings=RomSettings(method=RomMethod.CLUSTER_TSAM, num_ts_target=384)
+    )
     ehubx.build()
     ehubx.set_solver(Glpk())
     ehubx.solve_single_obj(obj_type=ObjectiveType.COST)

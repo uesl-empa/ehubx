@@ -31,7 +31,9 @@ def test_examples_wind_demo():
     ehubx = EhubX()
     ehubx.model_dir_path = DIRNAME_TMPTESTMODEL
     ehubx.parse()
-    ehubx.rom(rom_settings=RomSettings(method=RomMethod.CLUSTER_TSAM, num_ts_target=50))
+    ehubx.rom(
+        rom_settings=RomSettings(method=RomMethod.CLUSTER_TSAM, num_ts_target=384)
+    )
     ehubx.build()
     ehubx.set_solver(Glpk())
     ehubx.solve_single_obj(obj_type=ObjectiveType.COST)
@@ -53,7 +55,7 @@ def test_examples_wind_demo():
 
     assert cap("Wind_E82") == pytest.approx(0, abs=1e-3)
     assert cap("Wind_V112") == pytest.approx(0, abs=1e-3)
-    assert cap("Wind_E138") == pytest.approx(13276, rel=0.02)
+    assert cap("Wind_E138") == pytest.approx(13223, rel=0.02)
 
     cap_in_group = getattr(model, wind_tech_model.VAR_WINDTECHCAPINGROUP)
     by_terrain = {
@@ -80,9 +82,9 @@ def test_examples_wind_demo():
     imports = annual(import_model.VAR_IMP, (STAGE, HUB, EC))
     exports = annual(export_model.VAR_EXP, (STAGE, HUB, EC))
     assert generation + imports - exports == pytest.approx(ANNUAL_DEMAND_KWH, rel=1e-3)
-    assert generation == pytest.approx(31.6e6, rel=0.03)
-    assert imports == pytest.approx(9.1e6, rel=0.03)
+    assert generation == pytest.approx(31.85e6, rel=0.03)
+    assert imports == pytest.approx(9.02e6, rel=0.03)
 
     # Total annual cost
     objective = [o for o in model.component_objects(Objective, active=True)][0]
-    assert value(objective) == pytest.approx(3.715e6, rel=0.01)
+    assert value(objective) == pytest.approx(3.671e6, rel=0.01)

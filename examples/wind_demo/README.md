@@ -22,17 +22,17 @@ python examples/wind_demo/main_wind_demo.py
 | Forest cost multipliers | CAPEX ×1.1, one-time CAPEX ×1.2, OPEX ×1.05 | Assumption (clearing, access roads) |
 | Turbines | Enercon E-82 E2 (2.3 MW, 108 m hub, pasture only), Vestas V112 (3.45 MW, 119 m), Enercon E-138 EP3 (4.26 MW, 131 m) | Approximate public manufacturer data |
 | Costs | CAPEX 2800 / 2600 / 2400 CHF/kW, 1.5 M CHF one-time per turbine type and terrain in which it is built, O&M 60 CHF/kW/a, lifetime 20 / 20 / 25 a, interest 5% | Rough estimates for Switzerland |
-| Time resolution | 8760 h, clustered to 50 representative hours (TSAM) | Remove the `rom` call in `main_wind_demo.py` to solve the full year |
+| Time resolution | 8760 h, clustered to about 390 representative hours (TSAM, `num_ts_target=384`) | Remove the `rom` call in `main_wind_demo.py` to solve the full year |
 
 ## Expected result
 
-| | Full year (8760 h) | Clustered (50 h) |
+| | Full year (8760 h) | Clustered (390 h) |
 |---|---|---|
-| Built | 13.6 MW Enercon E-138, all on pasture | 13.3 MW Enercon E-138, all on pasture |
-| Wind generation | 32.8 GWh/a (2411 full-load hours) | 31.6 GWh/a |
-| Grid import / export | 8.9 / 19.2 GWh/a | 9.1 / 18.2 GWh/a |
-| Total annual cost | 3.67 M CHF | 3.72 M CHF |
-| Solve time (GLPK) | about 3.5 min | about 20 s |
+| Built | 13.6 MW Enercon E-138, all on pasture | 13.2 MW Enercon E-138, all on pasture |
+| Wind generation | 32.8 GWh/a (2411 full-load hours) | 31.9 GWh/a |
+| Grid import / export | 8.9 / 19.2 GWh/a | 9.0 / 18.4 GWh/a |
+| Total annual cost | 3.67 M CHF | 3.67 M CHF |
+| Solve time (GLPK) | about 3.5 min | about 10 s |
 
 The large-rotor E-138 has the highest yield per franc, so the smaller types are
 not built. Pasture is cheaper and its area is not used up, so the forest stays
