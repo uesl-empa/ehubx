@@ -48,8 +48,9 @@ This is a configuration marker set by the optimizer; it is not used as a
 mathematical gating constraint in this module."""
 
 DEF_AUT_BIGM_FALLBACK: float = 1e6
-"""Default value for the fallback Big-M for autonomy import gating
-when no finite bound is available."""
+"""Last-resort Big-M for autonomy import/export gating. Used for exports
+whenever neither 'max' nor 'sum_max' is finite, and for imports only when the
+heuristic inflow limit is infinite on top of that."""
 
 DEF_AUT_BIGM_STRICT: bool = False
 """Default value controlling Big-M fallback behavior. If True, raises an error
@@ -116,7 +117,7 @@ def build(model, system: EnergySystem) -> None:
         con_enabled,
         model,
         ecs=ecs,
-        imports=system.imports,
+        system=system,
         times=times,
         mass_unit=mass_unit,
         power_unit=power_unit,
@@ -329,7 +330,7 @@ def _con_aut_no_cross_import_while_alive(
     container,
     model,
     ecs: Ecs,
-    imports,
+    system: EnergySystem,
     times: Times,
     mass_unit: MassUnit,
     power_unit: PowerUnit,
@@ -337,6 +338,7 @@ def _con_aut_no_cross_import_while_alive(
     passenger_unit: PassengerUnit,
     freight_unit: FreightUnit,
 ) -> None:
+    imports = system.imports
     s_imp_tuple = getattr(model, SET_IMPTUPLE)
     s_time_hor = getattr(model, SET_TIMEHORIZON)
 
@@ -356,6 +358,14 @@ def _con_aut_no_cross_import_while_alive(
     for s, h, e_id in cross_typed:
         s_id = StageId(s)
         h_id = HubId(h)
+
+        # Heuristic inflow limit, used only as a fallback below. This is the
+        # very value import_model gives V_Imp as its own upper bound when no
+        # 'max' is set, so taking it as Big-M cannot exclude a solution that
+        # was feasible before. It is NOT a valid bound when a 'max' is set,
+        # since V_Imp is then bounded by that 'max' instead - hence fallback
+        # only, never part of the minimum below.
+        heur_max = system.get_heur_limit_max_in(s_id, h_id, e_id)
 
         for t_cl in getattr(model, SET_TIME):
             t_cl_id = TimeId(t_cl)
@@ -383,17 +393,14 @@ def _con_aut_no_cross_import_while_alive(
 
             bounds = []
 
-            # (A) Explicit per-timestep maximum
+            # (A) Per-timestep maximum: the profile value for this timestep if
+            #     one exists, otherwise the scalar 'max' from imports.yaml
+            #     (TimeSeries.get_value falls back to the default value)
             imp_max = imports.get_max(s_id, h_id, e_id)
+            max_t = imp_max.get_value(t_cl_id).to_float(unit=unit)
 
-            if imp_max.has_values:
-                v = imp_max.get_value(t_cl_id)
-
-                if v is not None:
-                    max_t = v.to_float(unit=unit)
-
-                    if max_t != float("inf"):
-                        bounds.append(max(0.0, max_t))
+            if max_t != float("inf"):
+                bounds.append(max(0.0, max_t))
 
             # (B) Per-timestep bound implied by finite sum_max
             sum_max = imports.get_sum_max(
@@ -415,7 +422,15 @@ def _con_aut_no_cross_import_while_alive(
                 M[(s, h, e_id, t_cl)] = min(bounds)
                 continue
 
-            # (C) No finite bound available
+            # (C) Nothing in the input data bounds the import: use the
+            #     heuristic limit V_Imp is bounded by anyway
+            heur_max_t = heur_max.to_float(unit=unit)
+
+            if heur_max_t != float("inf"):
+                M[(s, h, e_id, t_cl)] = max(0.0, heur_max_t)
+                continue
+
+            # (D) Not even a finite heuristic limit available
             if DEF_AUT_BIGM_STRICT:
                 raise ValueError(
                     f"No finite Big-M bound available for "
@@ -535,17 +550,14 @@ def _con_aut_no_cross_export_while_alive(
 
             bounds = []
 
-            # (A) Explicit per-timestep maximum
+            # (A) Per-timestep maximum: the profile value for this timestep if
+            #     one exists, otherwise the scalar 'max' from exports.yaml
+            #     (TimeSeries.get_value falls back to the default value)
             exp_max = exports.get_max(s_id, h_id, e_id)
+            max_t = exp_max.get_value(t_cl_id).to_float(unit=unit)
 
-            if exp_max.has_values:
-                v = exp_max.get_value(t_cl_id)
-
-                if v is not None:
-                    max_t = v.to_float(unit=unit)
-
-                    if max_t != float("inf"):
-                        bounds.append(max(0.0, max_t))
+            if max_t != float("inf"):
+                bounds.append(max(0.0, max_t))
 
             # (B) Per-timestep bound implied by finite sum_max
             sum_max = exports.get_sum_max(
@@ -567,7 +579,12 @@ def _con_aut_no_cross_export_while_alive(
                 M[(s, h, e_id, t_cl)] = min(bounds)
                 continue
 
-            # (C) No finite bound available
+            # (C) No finite bound available. Unlike the import side, no
+            #     heuristic limit is used here: V_Exp carries no upper bound
+            #     of its own, and the heuristic is derived from demand, which
+            #     is the wrong yardstick for energy the hub does not consume.
+            #     Taking it would be a new restriction, not a tighter form of
+            #     an existing one.
             if DEF_AUT_BIGM_STRICT:
                 raise ValueError(
                     f"No finite Big-M bound available for "
