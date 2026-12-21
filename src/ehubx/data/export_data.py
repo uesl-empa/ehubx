@@ -566,6 +566,7 @@ class Exports:
         self._validate_sum_max(ecs)
         self._validate_sum_min(ecs)
         self._validate_sum_minmax(ecs)
+        self._validate_bounded(ecs, times)
 
     def _validate_tuples(self, stages: Stages, hubs: Hubs, ecs: Ecs) -> None:
         exc_key = ExceptionKey.TUPLES_VAL.value
@@ -794,6 +795,26 @@ class Exports:
                 raise exceptions.DataException(
                     exc_key, [s, h, e], msg, module=LOG_MODULE_STR
                 )
+
+    def _validate_bounded(self, ecs: Ecs, times: Times) -> None:
+        # Unlike imports, exports have no heuristic upper limit to fall back
+        # on: without 'max' or 'sum_max' the export variable is unbounded
+        # above, and any Big-M referring to it has to use a constant. That is
+        # not necessarily wrong (the hub balance and the tech capacities
+        # usually bound the export in practice), so this only warns.
+        for s, h, e in self.tuples:
+            if self.get_sum_max(s, h, e, ecs).is_finite:
+                continue
+            exp_max = self.get_max(s, h, e)
+            if all(exp_max.get_value(t).is_finite for t in times.ids):
+                continue
+            msg = (
+                f"Neither max nor sum_max is set for export[{s}, {h}, {e}]: "
+                f"the export is unbounded from above, and Big-M terms "
+                f"referring to it (e.g. the autonomy gating) fall back to a "
+                f"constant"
+            )
+            logging.log_warning(msg, module=LOG_MODULE_STR)
 
     # ---------- #
     # Id checker #
